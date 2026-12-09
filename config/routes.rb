@@ -1,28 +1,36 @@
 Rails.application.routes.draw do
   root "events#index"
 
-  get "/.well-known/oauth-protected-resource", to: "oauth/metadata#protected_resource",
-    as: :oauth_protected_resource, defaults: { format: :json }, format: false
-  get "/.well-known/oauth-protected-resource/mcp", to: "oauth/metadata#protected_resource",
+  get "/.well-known/oauth-authorization-server", to: "oauth/metadata#show", as: :oauth_authorization_server
+  get "/.well-known/openid-configuration", to: "oauth/metadata#show", defaults: { format: :json }, format: false
+  get "/.well-known/oauth-authorization-server/mcp", to: "oauth/metadata#show", defaults: { format: :json }, format: false
+  get "/mcp/.well-known/oauth-authorization-server", to: "oauth/metadata#show", defaults: { format: :json }, format: false
+  get "/.well-known/oauth-protected-resource", to: "oauth/protected_resource_metadata#show", as: :oauth_protected_resource
+  get "/.well-known/oauth-protected-resource/mcp", to: "oauth/protected_resource_metadata#mcp",
+    as: :oauth_mcp_protected_resource, defaults: { format: :json }, format: false
+  get "/mcp/.well-known/oauth-protected-resource", to: "oauth/protected_resource_metadata#mcp",
     defaults: { format: :json }, format: false
-  get "/mcp/.well-known/oauth-protected-resource", to: "oauth/metadata#protected_resource",
-    defaults: { format: :json }, format: false
-  get "/.well-known/oauth-authorization-server", to: "oauth/metadata#authorization_server",
-    as: :oauth_authorization_server, defaults: { format: :json }, format: false
-  get "/.well-known/openid-configuration", to: "oauth/metadata#authorization_server",
-    defaults: { format: :json }, format: false
-  get "/.well-known/oauth-authorization-server/mcp", to: "oauth/metadata#authorization_server",
-    defaults: { format: :json }, format: false
-  get "/mcp/.well-known/oauth-authorization-server", to: "oauth/metadata#authorization_server",
-    defaults: { format: :json }, format: false
-  get "/.well-known/mcp.json", to: "mcp#discovery",
-    as: :mcp_discovery, defaults: { format: :json }, format: false
+  get "/.well-known/mcp.json", to: "mcp#discovery", as: :mcp_discovery, defaults: { format: :json }, format: false
 
-  post "/oauth/register", to: "oauth/registrations#create", as: :oauth_register, defaults: { format: :json }
-  get "/oauth/authorize", to: "oauth/authorizations#show", as: :oauth_authorize
+  namespace :oauth do
+    resource :authorization, only: %i[ new create ] do
+      scope module: :authorizations do
+        resource :switch, only: :create
+      end
+    end
+    # The delegation exchange shares the token endpoint, told apart by its grant type.
+    post "token", to: "token_exchanges#create", as: nil,
+      constraints: Oauth::TokenDelegation.method(:request?)
+    resource :token, only: :create
+    resource :revocation, only: :create
+    resources :clients, only: :create
+  end
+
+  # Legacy self-hosted OAuth route aliases for clients with cached metadata
+  post "/oauth/register", to: "oauth/clients#create", as: :oauth_register
+  get "/oauth/authorize", to: "oauth/authorizations#new", as: :oauth_authorize
   post "/oauth/authorize", to: "oauth/authorizations#create"
-  post "/oauth/token", to: "oauth/tokens#create", as: :oauth_token, defaults: { format: :json }
-  post "/oauth/revoke", to: "oauth/revocations#create", as: :oauth_revoke, defaults: { format: :json }
+  post "/oauth/revoke", to: "oauth/revocations#create", as: :oauth_revoke
 
   get "/mcp", to: "mcp#show", as: :mcp
   post "/mcp", to: "mcp#create"
@@ -44,8 +52,10 @@ Rails.application.routes.draw do
       resource :events
       resources :push_subscriptions
 
-      resources :email_addresses, param: :token do
-        resource :confirmation, module: :email_addresses
+      filter_path_parameters :token, :email_address_token do
+        resources :email_addresses, param: :token do
+          resource :confirmation, module: :email_addresses
+        end
       end
 
       resources :data_exports, only: [ :create, :show ]
@@ -173,10 +183,14 @@ Rails.application.routes.draw do
     end
   end
 
-  resources :qr_codes
+  filter_path_parameters :id do
+    resources :qr_codes
+  end
 
-  get "join/:code", to: "join_codes#new", as: :join
-  post "join/:code", to: "join_codes#create"
+  filter_path_parameters :code do
+    get "join/:code", to: "join_codes#new", as: :join
+    post "join/:code", to: "join_codes#create"
+  end
 
   namespace :users do
     resources :joins
@@ -185,7 +199,9 @@ Rails.application.routes.draw do
 
   resource :session do
     scope module: :sessions do
-      resources :transfers
+      filter_path_parameters :id do
+        resources :transfers
+      end
       resource :magic_link
       resource :menu
       resource :passkey, only: :create
@@ -207,8 +223,12 @@ Rails.application.routes.draw do
   namespace :my do
     resource :passkey_challenge, only: :create
     resource :identity, only: :show
-    resources :access_tokens
-    resources :connected_apps, only: [ :index, :destroy ]
+    # show, which revealed a new token by its signed id, is gone; the filter
+    # stays so an old reveal link in a log or Referer still reads [FILTERED].
+    filter_path_parameters :id do
+      resources :access_tokens, except: %i[ show edit update ]
+    end
+    resources :connected_apps, only: %i[ index destroy ]
     resources :passkeys, except: %i[ show new ]
     resources :pins
     resource :timezone
@@ -226,19 +246,22 @@ Rails.application.routes.draw do
     end
   end
 
-  namespace :public do
-    resources :boards do
-      scope module: :boards do
-        namespace :columns do
-          resource :not_now, only: :show
-          resource :stream, only: :show
-          resource :closed, only: :show
+  # A public board is found by its publication key, in :id or :board_id.
+  filter_path_parameters :id, :board_id do
+    namespace :public do
+      resources :boards do
+        scope module: :boards do
+          namespace :columns do
+            resource :not_now, only: :show
+            resource :stream, only: :show
+            resource :closed, only: :show
+          end
+
+          resources :columns, only: :show
         end
 
-        resources :columns, only: :show
+        resources :cards, only: :show
       end
-
-      resources :cards, only: :show
     end
   end
 
@@ -274,11 +297,18 @@ Rails.application.routes.draw do
   # Support for legacy URLs
   get "/collections/:collection_id/cards/:id", to: redirect { |params, request| "#{request.script_name}/cards/#{params[:id]}" }
   get "/collections/:id", to: redirect { |params, request| "#{request.script_name}/boards/#{params[:id]}" }
-  get "/public/collections/:id", to: redirect { |params, request| "#{request.script_name}/public/boards/#{params[:id]}" }
+  filter_path_parameters :id do
+    get "/public/collections/:id", to: redirect { |params, request| "#{request.script_name}/public/boards/#{params[:id]}" }
+  end
 
   get "up", to: "rails/health#show", as: :rails_health_check
   get "manifest" => "rails/pwa#manifest", as: :pwa_manifest
   get "service-worker" => "pwa#service_worker"
+
+  # Trusted Types report-only pilot (config/initializers/content_security_policy.rb).
+  # Only the CSP report type browsers send: a body Rails parses into params
+  # would be logged before the controller could drop its content sample.
+  resources :trusted_types_reports, only: :create, constraints: ->(request) { request.media_type == "application/csp-report" }
 
   # Mobile clients
   get "client_configurations/(:platform)_v(:version)" => "client_configurations#show",

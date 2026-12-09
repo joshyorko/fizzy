@@ -1,29 +1,33 @@
 class Oauth::MetadataController < Oauth::BaseController
+  allow_any_user_agent
+
   allow_unauthenticated_access
 
-  def protected_resource
+  before_action :require_acceptance_enabled
+
+  def show
     render json: {
-      resource: mcp_resource_url,
-      authorization_servers: [ issuer_url ],
-      scopes_supported: Oauth::Scope::SUPPORTED,
-      bearer_methods_supported: [ "header" ],
-      resource_documentation: issuer_url
-    }
+      issuer: oauth_issuer,
+      authorization_endpoint: new_oauth_authorization_url,
+      token_endpoint: oauth_token_url,
+      registration_endpoint: oauth_clients_url,
+      revocation_endpoint: oauth_revocation_url,
+      revocation_endpoint_auth_methods_supported: Oauth::Client::AUTH_METHODS,
+      response_types_supported: %w[ code ],
+      response_modes_supported: %w[ query ],
+      grant_types_supported: grant_types_supported,
+      token_endpoint_auth_methods_supported: Oauth::Client::AUTH_METHODS,
+      code_challenge_methods_supported: %w[ S256 ],
+      scopes_supported: %w[ read write ],
+      authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: (true if Oauth::Availability.metadata_documents_enabled?)
+    }.compact
   end
 
-  def authorization_server
-    render json: {
-      issuer: issuer_url,
-      authorization_response_iss_parameter_supported: true,
-      authorization_endpoint: oauth_authorize_url(script_name: nil),
-      token_endpoint: oauth_token_url(script_name: nil),
-      revocation_endpoint: oauth_revoke_url(script_name: nil),
-      registration_endpoint: oauth_register_url(script_name: nil),
-      response_types_supported: [ "code" ],
-      grant_types_supported: [ "authorization_code" ],
-      code_challenge_methods_supported: [ "S256" ],
-      token_endpoint_auth_methods_supported: [ "none" ],
-      scopes_supported: Oauth::Scope::SUPPORTED
-    }
-  end
+  private
+    # The delegation exchange is advertised only where it's configured, as
+    # the hosted MCP server checks for it before it starts exchanging.
+    def grant_types_supported
+      %w[ authorization_code refresh_token ] + (Oauth::TokenDelegation.enabled? ? [ Oauth::TokenDelegation::GRANT_TYPE ] : [])
+    end
 end

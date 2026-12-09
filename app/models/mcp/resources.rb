@@ -3,6 +3,7 @@ class Mcp::Resources
   end
 
   def initialize(access_token:, url_context:)
+    @access_token = access_token
     @identity = access_token.identity
     @url_context = url_context
   end
@@ -149,8 +150,9 @@ class Mcp::Resources
     end
 
     def with_account(identifier)
-      account = @identity.accounts.active.find_by(id: identifier.to_s.delete_prefix("/")) ||
-        @identity.accounts.active.find_by(external_account_id: identifier)
+      scope = accessible_accounts
+      account = scope.find_by(id: identifier.to_s.delete_prefix("/")) ||
+        scope.find_by(external_account_id: identifier)
       user = @identity.users.active.find_by(account: account)
 
       if account && user
@@ -161,6 +163,16 @@ class Mcp::Resources
     end
 
     def each_account
-      @identity.users_with_active_accounts.active.includes(:account).map { |user| [ user.account, user ] }
+      users = @identity.users_with_active_accounts.active.includes(:account)
+      users = users.where(account_id: @access_token.account_id) if @access_token.account_bound?
+      users.map { |user| [ user.account, user ] }
+    end
+
+    def accessible_accounts
+      if @access_token.account_bound?
+        @identity.accounts.active.where(id: @access_token.account_id)
+      else
+        @identity.accounts.active
+      end
     end
 end

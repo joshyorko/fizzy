@@ -1,9 +1,9 @@
 require "test_helper"
 
 class Oauth::MetadataControllerTest < ActionDispatch::IntegrationTest
-  test "protected resource metadata advertises mcp resource" do
+  test "mcp protected resource metadata advertises mcp resource" do
     untenanted do
-      get oauth_protected_resource_path
+      get oauth_mcp_protected_resource_path
     end
 
     assert_response :success
@@ -20,12 +20,12 @@ class Oauth::MetadataControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     metadata = @response.parsed_body
-    assert_equal oauth_authorize_url(script_name: nil), metadata["authorization_endpoint"]
+    assert_equal new_oauth_authorization_url(script_name: nil), metadata["authorization_endpoint"]
     assert_equal oauth_token_url(script_name: nil), metadata["token_endpoint"]
-    assert_equal oauth_revoke_url(script_name: nil), metadata["revocation_endpoint"]
-    assert_equal oauth_register_url(script_name: nil), metadata["registration_endpoint"]
-    assert_equal [ "S256" ], metadata["code_challenge_methods_supported"]
-    assert_equal [ "none" ], metadata["token_endpoint_auth_methods_supported"]
+    assert_equal oauth_revocation_url(script_name: nil), metadata["revocation_endpoint"]
+    assert_equal oauth_clients_url(script_name: nil), metadata["registration_endpoint"]
+    assert_equal %w[ S256 ], metadata["code_challenge_methods_supported"]
+    assert_includes metadata["token_endpoint_auth_methods_supported"], "none"
     assert_equal true, metadata["authorization_response_iss_parameter_supported"]
   end
 
@@ -37,7 +37,7 @@ class Oauth::MetadataControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     metadata = @response.parsed_body
     assert_equal root_url(script_name: nil).delete_suffix("/"), metadata["issuer"]
-    assert_equal oauth_authorize_url(script_name: nil), metadata["authorization_endpoint"]
+    assert_equal new_oauth_authorization_url(script_name: nil), metadata["authorization_endpoint"]
     assert_equal oauth_token_url(script_name: nil), metadata["token_endpoint"]
   end
 

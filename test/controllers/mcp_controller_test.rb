@@ -14,7 +14,7 @@ class McpControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :unauthorized
     assert_match "resource_metadata=", @response.headers["WWW-Authenticate"]
-    assert_match oauth_protected_resource_url(script_name: nil), @response.headers["WWW-Authenticate"]
+    assert_match oauth_mcp_protected_resource_url(script_name: nil), @response.headers["WWW-Authenticate"]
   end
 
   test "discovery advertises tools resources and oauth metadata" do
@@ -29,7 +29,7 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert discovery.dig("capabilities", "tools").present?
     assert discovery.dig("capabilities", "resources").present?
     assert_equal oauth_authorization_server_url(script_name: nil), discovery["authorization_server"]
-    assert_equal oauth_protected_resource_url(script_name: nil), discovery["protected_resource"]
+    assert_equal oauth_mcp_protected_resource_url(script_name: nil), discovery["protected_resource"]
   end
 
   test "invalid bearer token is rejected" do
@@ -42,16 +42,16 @@ class McpControllerTest < ActionDispatch::IntegrationTest
 
   test "oauth bearer token must match the mcp resource audience" do
     client = Oauth::Client.create!(
-      client_name: "ChatGPT",
+      name: "ChatGPT",
       redirect_uris: [ "https://chat.openai.com/aip/plugin/oauth/callback" ],
-      scope: "read write"
+      scopes: %w[ read write ]
     )
     wrong_resource_token = identities(:david).access_tokens.create!(
       description: "Wrong audience",
       permission: "write",
       oauth_client: client,
-      resource: "https://example.test/mcp"
-    ).token
+      audience: "https://example.test/mcp"
+    ).raw_token
 
     untenanted do
       post mcp_path, params: json_rpc("initialize").to_json, headers: json_headers(wrong_resource_token)
@@ -63,14 +63,23 @@ class McpControllerTest < ActionDispatch::IntegrationTest
       description: "Right audience",
       permission: "write",
       oauth_client: client,
-      resource: mcp_url(script_name: nil)
-    ).token
+      audience: mcp_url(script_name: nil),
+      account: accounts(:'37s')
+    ).raw_token
 
     untenanted do
       post mcp_path, params: json_rpc("initialize").to_json, headers: json_headers(right_resource_token)
     end
 
     assert_response :success
+
+    untenanted do
+      post mcp_path, params: tool_call("account_list").to_json, headers: json_headers(right_resource_token)
+    end
+
+    assert_response :success
+    account_ids = @response.parsed_body.dig("result", "structuredContent", "accounts").map { |account| account["id"] }
+    assert_equal [ accounts(:'37s').id ], account_ids
   end
 
   test "read token can initialize and call read tool" do

@@ -2,43 +2,33 @@
 
 <% content_for :header do %>
   <div class="header__actions header__actions--start">
-    <%= back_link_to "My profile", Current.user ? user_path(Current.user) : landing_path, "keydown.left@document->hotkey#click keydown.esc@document->hotkey#click" %>
+    <% if Current.user %>
+      <%= back_link_to "My profile", user_path(Current.user), "keydown.left@document->hotkey#click keydown.esc@document->hotkey#click" %>
+    <% else %>
+      <%= back_link_to "Menu", session_menu_path, "keydown.left@document->hotkey#click keydown.esc@document->hotkey#click" %>
+    <% end %>
   </div>
 
-  <h1 class="header__title" data-bridge--title-target="header"><%= @page_title %></h1>
+  <h1 class="header__title"><%= @page_title %></h1>
 <% end %>
 
-<section class="panel panel--wide shadow center webhooks">
+<section class="connected-apps panel panel--wide shadow center txt-align-start">
   <% if @connected_apps.any? %>
-    <p class="margin-none-block-start">Apps connected to your Fizzy account through OAuth.</p>
-    <table class="access-tokens margin-block-end-double max-width txt-small">
-      <thead>
-        <tr>
-          <th>App</th>
-          <th>Tokens</th>
-          <th>Connected</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        <% @connected_apps.each do |client, tokens| %>
-          <tr>
-            <td><strong><%= client.client_name.presence || client.client_id %></strong></td>
-            <td><%= tokens.size %></td>
-            <td><%= local_datetime_tag tokens.map(&:created_at).min, style: :datetime %></td>
-            <td>
-              <%= button_to my_connected_app_path(client), method: :delete,
-                    class: "btn txt-negative btn--circle txt-x-small borderless fill-transparent",
-                    data: { turbo_confirm: "Disconnect this app and revoke its OAuth tokens?" } do %>
-                <%= icon_tag "trash" %>
-                <span class="for-screen-reader">Disconnect this app</span>
-              <% end %>
-            </td>
-          </tr>
+    <p class="margin-none-block-start">Apps you&rsquo;ve connected directly to your Fizzy account. Each one works as you, with the access listed below. Don&rsquo;t recognize one? Revoke it, and it&rsquo;s cut off right away.</p>
+
+    <% connected_app_groups(@connected_apps).each do |kind, heading, apps| %>
+      <section class="connected-apps__group" aria-labelledby="<%= "connected_apps_#{kind}" %>">
+        <h2 id="<%= "connected_apps_#{kind}" %>" class="divider txt-medium margin-none"><%= heading %></h2>
+
+        <% apps.each do |client, tokens| %>
+          <%= render "my/connected_apps/connected_app", client: client, tokens: tokens, webhooks: @webhooks_by_client.fetch(client.id, []) %>
         <% end %>
-      </tbody>
-    </table>
+      </section>
+    <% end %>
   <% else %>
-    <p class="margin-none-block-start">You have not connected any OAuth apps to Fizzy.</p>
+    <div class="connected-apps__empty flex flex-column gap-half">
+      <p class="margin-none"><strong>Nothing connected yet.</strong></p>
+      <p class="txt-small txt-subtle margin-none">AI assistants and other apps you connect to Fizzy show up here, so you can see what each one can do and revoke its access whenever you like.</p>
+    </div>
   <% end %>
 </section>

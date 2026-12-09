@@ -1,5 +1,7 @@
 class CreateOauthClients < ActiveRecord::Migration[8.1]
   def change
+    return if table_exists?(:oauth_clients)
+
     create_table :oauth_clients, id: :uuid do |t|
       t.string :client_id, null: false
       t.string :client_name

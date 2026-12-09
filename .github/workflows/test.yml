@@ -54,13 +54,17 @@ jobs:
     steps:
       - name: Install system packages
         timeout-minutes: 10
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libsqlite3-0 libvips curl ffmpeg
+        # The runner image ships a MySQL server the tests don't use (they use the mysql service above).
+        # Installing libmysqlclient-dev upgrades it, and its postinst fails on the runner (8.4.13), so drop it first.
+        run: |
+          sudo apt-get purge -y mysql-server mysql-server-core
+          sudo apt-get update && sudo apt-get install --no-install-recommends -y libmysqlclient-dev libsqlite3-0 libvips curl ffmpeg
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: .ruby-version
           bundler-cache: true
@@ -70,3 +74,11 @@ jobs:
 
       - name: Run system tests
         run: bin/rails test:system
+
+      - name: Upload Trusted Types inventory
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trusted-types-violations-${{ inputs.saas && 'saas' || 'oss' }}-${{ matrix.db_adapter }}
+          path: tmp/trusted_types_violations.json
+          if-no-files-found: ignore

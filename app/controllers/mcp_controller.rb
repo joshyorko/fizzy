@@ -1,4 +1,6 @@
 class McpController < ApplicationController
+  allow_any_user_agent
+
   skip_before_action :require_account
   skip_before_action :require_authentication
   skip_before_action :ensure_can_access_account
@@ -19,7 +21,7 @@ class McpController < ApplicationController
       },
       endpoint: mcp_url(script_name: nil),
       authorization_server: oauth_authorization_server_url(script_name: nil),
-      protected_resource: oauth_protected_resource_url(script_name: nil)
+      protected_resource: oauth_mcp_protected_resource_url(script_name: nil)
     }
   end
 
@@ -66,7 +68,11 @@ class McpController < ApplicationController
     end
 
     def authenticate_access_token
-      if @access_token = Identity::AccessToken.authenticate(bearer_token, resource: mcp_resource_url)
+      access_token = Identity::AccessToken.find_honored(bearer_token)
+
+      if access_token && usable_for_mcp?(access_token)
+        @access_token = access_token
+        Current.access_token = @access_token
         Current.identity = @access_token.identity
       else
         response.headers["WWW-Authenticate"] = bearer_challenge(error: "invalid_token", error_description: "Missing or invalid bearer token")
@@ -74,10 +80,14 @@ class McpController < ApplicationController
       end
     end
 
+    def usable_for_mcp?(access_token)
+      access_token.personal? || !access_token.audienced? || access_token.audience == mcp_resource_url
+    end
+
     def bearer_challenge(error: nil, error_description: nil, scope: nil)
       [
         %(Bearer realm="Fizzy MCP"),
-        %(resource_metadata="#{oauth_protected_resource_url(script_name: nil)}"),
+        %(resource_metadata="#{oauth_mcp_protected_resource_url(script_name: nil)}"),
         (%(error="#{error}") if error.present?),
         (%(error_description="#{error_description}") if error_description.present?),
         (%(scope="#{scope}") if scope.present?)

@@ -636,12 +636,22 @@ class Mcp::Toolbox
 
     def find_account(identifier)
       raw_identifier = identifier.to_s.delete_prefix("/")
-      @identity.accounts.active.find_by(id: raw_identifier) ||
-        @identity.accounts.active.find_by(external_account_id: raw_identifier)
+      scope = accessible_accounts
+      scope.find_by(id: raw_identifier) || scope.find_by(external_account_id: raw_identifier)
     end
 
     def each_account
-      @identity.users_with_active_accounts.active.includes(:account).map { |user| [ user.account, user ] }
+      users = @identity.users_with_active_accounts.active.includes(:account)
+      users = users.where(account_id: @access_token.account_id) if @access_token.account_bound?
+      users.map { |user| [ user.account, user ] }
+    end
+
+    def accessible_accounts
+      if @access_token.account_bound?
+        @identity.accounts.active.where(id: @access_token.account_id)
+      else
+        @identity.accounts.active
+      end
     end
 
     def required_account_identifier(arguments)

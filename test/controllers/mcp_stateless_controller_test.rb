@@ -19,7 +19,7 @@ class McpStatelessControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "requests run through independent server instances" do
-    token = Identity::AccessToken.authenticate(@token, resource: mcp_url(script_name: nil))
+    token = Identity::AccessToken.find_honored(@token)
     servers = Array.new(2) do
       Mcp::Server.new(access_token: token, url_context: self, protocol_version: "2026-07-28")
     end

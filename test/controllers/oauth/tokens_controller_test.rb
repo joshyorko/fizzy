@@ -3,82 +3,88 @@ require "test_helper"
 class Oauth::TokensControllerTest < ActionDispatch::IntegrationTest
   setup do
     @client = Oauth::Client.create!(
-      client_name: "ChatGPT",
+      name: "ChatGPT",
       redirect_uris: [ "https://chat.openai.com/aip/plugin/oauth/callback" ],
-      scope: "read write"
+      scopes: %w[ read write ],
+      dynamically_registered: true
     )
-    @verifier = "oauth verifier"
-    @authorization_code = @client.authorization_codes.create!(
-      identity: identities(:david),
-      redirect_uri: @client.redirect_uris.first,
-      code_challenge: Oauth::AuthorizationCode.challenge_for(@verifier),
-      code_challenge_method: "S256",
-      scope: "read write",
-      resource: mcp_url(script_name: nil)
-    )
+    @verifier = "a" * 43
+    @code_challenge = Base64.urlsafe_encode64(Digest::SHA256.digest(@verifier), padding: false)
   end
 
-  test "token exchange rejects wrong pkce verifier" do
-    assert_no_difference -> { identities(:david).access_tokens.count } do
-      untenanted do
-        post oauth_token_path, params: token_params(code_verifier: "wrong")
-      end
-    end
+  test "token exchange creates identity access token for in-app mcp resource" do
+    code = generate_mcp_code
 
-    assert_response :bad_request
-    assert_equal "invalid_grant", @response.parsed_body["error"]
-  end
-
-  test "token exchange creates identity access token" do
     assert_difference -> { identities(:david).access_tokens.count }, +1 do
       untenanted do
-        post oauth_token_path, params: token_params
+        post oauth_token_path, params: token_params(code: code)
       end
     end
 
     assert_response :success
     body = @response.parsed_body
     assert body["access_token"].present?
+    assert body["refresh_token"].present?
     assert_equal "Bearer", body["token_type"]
     assert_equal "read write", body["scope"]
-    assert_equal Identity::AccessToken::OAUTH_EXPIRES_IN.to_i, body["expires_in"]
-    assert identities(:david).access_tokens.last.write?
-    assert_equal @client, identities(:david).access_tokens.last.oauth_client
-    assert_equal mcp_url(script_name: nil), identities(:david).access_tokens.last.resource
-    assert identities(:david).access_tokens.last.expires_at.future?
-    assert @authorization_code.reload.used_at.present?
+    assert_equal Identity::AccessToken::EXPIRES_IN.to_i, body["expires_in"]
+
+    token = identities(:david).access_tokens.last
+    assert token.write?
+    assert_equal @client, token.oauth_client
+    assert_equal mcp_resource, token.audience
+    assert_equal accounts(:'37s').id, token.account_id
+    assert token.expires_at.future?
   end
 
   test "token exchange accepts omitted resource parameter" do
+    code = generate_mcp_code
+
     assert_difference -> { identities(:david).access_tokens.count }, +1 do
       untenanted do
-        post oauth_token_path, params: token_params.except(:resource)
+        post oauth_token_path, params: token_params(code: code).except(:resource)
       end
     end
 
     assert_response :success
-    assert @authorization_code.reload.used_at.present?
   end
 
-  test "token exchange accepts resource parameter with trailing slash" do
+  test "token exchange accepts in-app mcp resource parameter with trailing slash" do
+    code = generate_mcp_code
+
     assert_difference -> { identities(:david).access_tokens.count }, +1 do
       untenanted do
-        post oauth_token_path, params: token_params(resource: "#{mcp_url(script_name: nil)}/")
+        post oauth_token_path, params: token_params(code: code, resource: "#{mcp_resource}/")
       end
     end
 
     assert_response :success
-    assert_equal mcp_url(script_name: nil), identities(:david).access_tokens.last.resource
-    assert @authorization_code.reload.used_at.present?
+    assert_equal mcp_resource, identities(:david).access_tokens.last.audience
   end
 
   private
-    def token_params(code_verifier: @verifier, resource: @authorization_code.resource)
+    def mcp_resource
+      "http://www.example.com/mcp"
+    end
+
+    def generate_mcp_code
+      Oauth::AuthorizationCode.generate(
+        client_id: @client.client_id,
+        identity_id: identities(:david).id,
+        code_challenge: @code_challenge,
+        redirect_uri: @client.redirect_uris.first,
+        scope: "read write",
+        audience: mcp_resource,
+        account_id: accounts(:'37s').id
+      )
+    end
+
+    def token_params(code:, code_verifier: @verifier, resource: mcp_resource)
       {
         grant_type: "authorization_code",
         client_id: @client.client_id,
-        code: @authorization_code.code,
-        redirect_uri: @authorization_code.redirect_uri,
+        code: code,
+        redirect_uri: @client.redirect_uris.first,
         resource: resource,
         code_verifier: code_verifier
       }

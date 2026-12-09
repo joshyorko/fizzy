@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   sync:
@@ -19,14 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # zizmor: ignore[artipacked] -- credentials needed for git push # v7.0.1
 
-      - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+      - uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.345.0
         with:
           ruby-version: .ruby-version
 
       - name: Forward Gemfile.lock changes to Gemfile.saas.lock
         run: bin/bundle-drift forward
 
-      - name: Commit updated lockfile
+      # Pushes made with GITHUB_TOKEN don't trigger push workflows, so start CI on the new commit explicitly.
+      - name: Commit updated lockfile and run CI
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git add Gemfile.saas.lock
           if ! git diff --cached --quiet; then
@@ -34,4 +38,5 @@ jobs:
             git config user.email "github-actions[bot]@users.noreply.github.com"
             git commit -m "Sync Gemfile.saas.lock"
             git push
+            gh workflow run ci-saas.yml --ref "$GITHUB_REF_NAME"
           fi

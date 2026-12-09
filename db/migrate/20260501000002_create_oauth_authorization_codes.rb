@@ -1,5 +1,7 @@
 class CreateOauthAuthorizationCodes < ActiveRecord::Migration[8.1]
   def change
+    return if table_exists?(:oauth_clients) && column_exists?(:oauth_clients, :name)
+
     create_table :oauth_authorization_codes, id: :uuid do |t|
       t.uuid :client_id, null: false
       t.uuid :identity_id, null: false

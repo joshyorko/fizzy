@@ -6,6 +6,8 @@ class HardenIdentityAccessTokens < ActiveRecord::Migration[8.2]
   end
 
   def up
+    return if table_exists?(:oauth_clients) && column_exists?(:oauth_clients, :name)
+
     change_column_default :oauth_clients, :scope, "read write"
 
     add_column :identity_access_tokens, :token_digest, :string

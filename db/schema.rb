@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.2].define(version: 2026_08_28_120000) do
+ActiveRecord::Schema[8.2].define(version: 2026_10_19_160000) do
   create_table "accesses", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.datetime "accessed_at"
     t.uuid "account_id", null: false
@@ -352,23 +352,28 @@ ActiveRecord::Schema[8.2].define(version: 2026_08_28_120000) do
   end
 
   create_table "identity_access_tokens", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.uuid "account_id"
+    t.string "audience"
+    t.string "authorization_code_jti"
     t.datetime "created_at", null: false
+    t.uuid "delegated_from_id"
     t.text "description"
     t.datetime "expires_at"
     t.uuid "identity_id", null: false
-    t.datetime "last_used_at"
     t.uuid "oauth_client_id"
     t.string "permission"
-    t.string "resource"
-    t.datetime "revoked_at"
+    t.string "refresh_token"
+    t.string "refresh_token_digest", limit: 80
     t.string "token"
-    t.string "token_digest"
+    t.string "token_digest", limit: 80
     t.datetime "updated_at", null: false
-    t.index ["expires_at"], name: "index_identity_access_tokens_on_expires_at"
+    t.index ["account_id"], name: "index_identity_access_tokens_on_account_id"
+    t.index ["authorization_code_jti"], name: "index_identity_access_tokens_on_authorization_code_jti", unique: true
+    t.index ["delegated_from_id"], name: "index_identity_access_tokens_on_delegated_from_id"
     t.index ["identity_id"], name: "index_access_token_on_identity_id"
     t.index ["oauth_client_id"], name: "index_identity_access_tokens_on_oauth_client_id"
-    t.index ["resource"], name: "index_identity_access_tokens_on_resource"
-    t.index ["revoked_at"], name: "index_identity_access_tokens_on_revoked_at"
+    t.index ["refresh_token"], name: "index_identity_access_tokens_on_refresh_token", unique: true
+    t.index ["refresh_token_digest"], name: "index_identity_access_tokens_on_refresh_token_digest", unique: true
     t.index ["token_digest"], name: "index_identity_access_tokens_on_token_digest", unique: true
   end
 
@@ -440,36 +445,41 @@ ActiveRecord::Schema[8.2].define(version: 2026_08_28_120000) do
     t.index ["user_id"], name: "index_notifications_on_user_id"
   end
 
-  create_table "oauth_authorization_codes", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
-    t.uuid "client_id", null: false
-    t.string "code", null: false
-    t.string "code_challenge", null: false
-    t.string "code_challenge_method", null: false
-    t.datetime "created_at", null: false
-    t.datetime "expires_at", null: false
-    t.uuid "identity_id", null: false
-    t.string "redirect_uri", null: false
-    t.string "resource", null: false
-    t.string "scope", null: false
-    t.datetime "updated_at", null: false
-    t.datetime "used_at"
-    t.index ["client_id"], name: "index_oauth_authorization_codes_on_client_id"
-    t.index ["code"], name: "index_oauth_authorization_codes_on_code", unique: true
-    t.index ["expires_at"], name: "index_oauth_authorization_codes_on_expires_at"
-    t.index ["identity_id"], name: "index_oauth_authorization_codes_on_identity_id"
-  end
-
   create_table "oauth_clients", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.string "client_id", null: false
-    t.string "client_name"
+    t.boolean "client_id_metadata_document", default: false
+    t.string "client_secret_digest", limit: 80
     t.datetime "created_at", null: false
-    t.json "grant_types"
-    t.json "redirect_uris", null: false
-    t.json "response_types"
-    t.string "scope", default: "read write", null: false
+    t.boolean "dynamically_registered", default: false
+    t.string "metadata_etag", limit: 191
+    t.datetime "metadata_expires_at"
+    t.datetime "metadata_fetched_at"
+    t.string "name", null: false
+    t.string "protected_resource"
+    t.json "redirect_uris"
+    t.json "scopes"
     t.string "token_endpoint_auth_method", default: "none", null: false
+    t.boolean "trusted", default: false
     t.datetime "updated_at", null: false
     t.index ["client_id"], name: "index_oauth_clients_on_client_id", unique: true
+  end
+
+  create_table "oauth_redeemed_authorization_codes", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "jti", limit: 36, null: false
+    t.index ["created_at"], name: "index_oauth_redeemed_authorization_codes_on_created_at"
+    t.index ["jti"], name: "index_oauth_redeemed_authorization_codes_on_jti", unique: true
+  end
+
+  create_table "oauth_retired_refresh_tokens", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.uuid "access_token_id", null: false
+    t.datetime "created_at", null: false
+    t.string "refresh_token_digest", limit: 80, null: false
+    t.text "successor_payload"
+    t.string "successor_refresh_token_digest", limit: 80, null: false
+    t.index ["access_token_id"], name: "index_oauth_retired_refresh_tokens_on_access_token_id"
+    t.index ["created_at"], name: "index_oauth_retired_refresh_tokens_on_created_at"
+    t.index ["refresh_token_digest"], name: "index_oauth_retired_refresh_tokens_on_refresh_token_digest", unique: true
   end
 
   create_table "pins", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
@@ -489,11 +499,13 @@ ActiveRecord::Schema[8.2].define(version: 2026_08_28_120000) do
     t.string "auth_key"
     t.datetime "created_at", null: false
     t.text "endpoint"
+    t.uuid "oauth_client_id"
     t.string "p256dh_key"
     t.datetime "updated_at", null: false
     t.string "user_agent", limit: 4096
     t.uuid "user_id", null: false
     t.index ["account_id"], name: "index_push_subscriptions_on_account_id"
+    t.index ["oauth_client_id"], name: "index_push_subscriptions_on_oauth_client_id"
     t.index ["user_id", "endpoint"], name: "index_push_subscriptions_on_user_id_and_endpoint", unique: true, length: { endpoint: 255 }
   end
 
@@ -901,6 +913,8 @@ ActiveRecord::Schema[8.2].define(version: 2026_08_28_120000) do
     t.boolean "active", default: true, null: false
     t.uuid "board_id", null: false
     t.datetime "created_at", null: false
+    t.uuid "created_via_id"
+    t.uuid "creator_id"
     t.string "name"
     t.string "signing_secret", null: false
     t.text "subscribed_actions"
@@ -908,5 +922,7 @@ ActiveRecord::Schema[8.2].define(version: 2026_08_28_120000) do
     t.text "url", null: false
     t.index ["account_id"], name: "index_webhooks_on_account_id"
     t.index ["board_id", "subscribed_actions"], name: "index_webhooks_on_board_id_and_subscribed_actions", length: { subscribed_actions: 255 }
+    t.index ["created_via_id"], name: "index_webhooks_on_created_via_id"
+    t.index ["creator_id"], name: "index_webhooks_on_creator_id"
   end
 end
