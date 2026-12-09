@@ -14,12 +14,18 @@ class Mcp::Toolbox
     end
   end
 
-  WRITE_TOOLS = %w[ column_update card_create card_update move_card comment_create ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
 
   class << self
     def tool_definitions
-      all_tool_definitions.reject { |tool| tool_disabled?(tool[:name]) }
+      all_tool_definitions.reject do |tool|
+        tool_disabled?(tool[:name]) || (read_only_mode? && write_tool_definition?(tool))
+      end
+    end
+
+    def write_tool_name?(name)
+      definition = all_tool_definitions.find { |tool| tool[:name] == name }
+      definition.present? && write_tool_definition?(definition)
     end
 
     private
@@ -100,6 +106,14 @@ class Mcp::Toolbox
           body: rich_text_schema("Comment body")
         }, required: [ "card_id", "body" ])
         ]
+      end
+
+      def read_only_mode?
+        ActiveModel::Type::Boolean.new.cast(ENV["FIZZY_MCP_READ_ONLY"]) == true
+      end
+
+      def write_tool_definition?(definition)
+        !definition.dig(:annotations, :readOnlyHint)
       end
 
       def disabled_tool_names
@@ -237,7 +251,7 @@ class Mcp::Toolbox
       end
 
       def nullable_schema(schema)
-        schema
+        schema.merge(type: [ schema.fetch(:type), "null" ])
       end
 
       def system_columns_schema
@@ -452,8 +466,12 @@ class Mcp::Toolbox
   def card_list(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
       cards = user.accessible_cards.published.preloaded.latest
-      cards = cards.where(board_id: arguments["board_id"]) if arguments["board_id"].present?
-      cards = cards.where(column_id: arguments["column_id"]) if arguments["column_id"].present?
+      if (board_id = optional_string_argument(arguments, "board_id")).present?
+        cards = cards.where(board_id: board_id)
+      end
+      if (column_id = optional_string_argument(arguments, "column_id")).present?
+        cards = cards.where(column_id: column_id)
+      end
 
       {
         cards: cards.limit(limit_for(arguments)).map { |card| card_hash(account, card) }
@@ -476,12 +494,14 @@ class Mcp::Toolbox
       board = user.boards.find(required_argument(arguments, "board_id"))
       attributes = {
         title: required_argument(arguments, "title"),
-        description: arguments["description"],
+        description: optional_string_argument(arguments, "description", allow_blank: true),
         creator: user,
         status: "published"
       }
 
-      attributes[:column] = board.columns.find(arguments["column_id"]) if arguments["column_id"].present?
+      if (column_id = optional_string_argument(arguments, "column_id")).present?
+        attributes[:column] = board.columns.find(column_id)
+      end
       card = nil
 
       Card.transaction do
@@ -498,11 +518,13 @@ class Mcp::Toolbox
 
   def card_update(arguments)
     with_found_card(arguments) do |account, _user, card|
-      attributes = arguments.slice("title", "description")
+      attributes = card_update_attributes(arguments)
 
       Card.transaction do
         card.update!(attributes) if attributes.present?
-        move_card_to_column_argument(card, arguments["column_id"]) if arguments.key?("column_id")
+        if arguments.key?("column_id")
+          move_card_to_column_argument(card, optional_string_argument(arguments, "column_id", allow_nil: true, allow_blank: true))
+        end
         apply_card_workflow(card, arguments)
       end
 
@@ -515,12 +537,13 @@ class Mcp::Toolbox
 
   def move_card(arguments)
     with_found_card(arguments) do |account, user, card|
+      column_id = optional_string_argument(arguments, "column_id", allow_nil: true, allow_blank: true)
       target = move_target(arguments)
 
-      if arguments["column_id"].blank? && (system_column_name = Board.system_column_name_for(target))
+      if column_id.blank? && (system_column_name = Board.system_column_name_for(target))
         move_card_to_system_column(card, system_column_name, user)
       else
-        column = move_target_column(card, arguments)
+        column = move_target_column(card, column_id, target)
         card.triage_into(column)
       end
 
@@ -563,7 +586,7 @@ class Mcp::Toolbox
     end
 
     def write_tool?(name)
-      name.in?(WRITE_TOOLS)
+      self.class.write_tool_name?(name)
     end
 
     def search_cards(user, query, limit)
@@ -610,7 +633,11 @@ class Mcp::Toolbox
 
     def find_card_for_user(user, identifier, raise_on_missing: true)
       relation = user.accessible_cards.published.preloaded
-      card = relation.find_by(id: identifier) || relation.find_by(number: identifier)
+      card = if card_number_identifier?(identifier)
+        relation.find_by(number: identifier.to_i)
+      else
+        relation.find_by(id: identifier)
+      end
       raise Error.new("Card not found", code: -32004) if raise_on_missing && card.blank?
       card
     end
@@ -637,7 +664,11 @@ class Mcp::Toolbox
     def find_account(identifier)
       raw_identifier = identifier.to_s.delete_prefix("/")
       scope = accessible_accounts
-      scope.find_by(id: raw_identifier) || scope.find_by(external_account_id: raw_identifier)
+      if raw_identifier.match?(/\A\d+\z/)
+        scope.find_by(external_account_id: raw_identifier.to_i) || scope.find_by(id: raw_identifier)
+      else
+        scope.find_by(id: raw_identifier)
+      end
     end
 
     def each_account
@@ -659,28 +690,86 @@ class Mcp::Toolbox
     end
 
     def account_identifier(arguments)
-      arguments["account_id"] || arguments["account_slug"]
+      optional_string_argument(arguments, "account_id") || optional_string_argument(arguments, "account_slug")
     end
 
     def required_argument(arguments, key)
-      arguments[key].presence || raise(Error.new("#{key} is required", code: -32602))
+      value = arguments[key]
+      raise Error.new("#{key} must be a string", code: -32602) unless value.is_a?(String)
+
+      value.presence || raise(Error.new("#{key} is required", code: -32602))
+    end
+
+    def optional_string_argument(arguments, key, allow_nil: false, allow_blank: false)
+      return unless arguments.key?(key)
+
+      value = arguments[key]
+      if value.nil?
+        return nil if allow_nil || !allow_blank
+        return nil
+      end
+      raise Error.new("#{key} must be a string", code: -32602) unless value.is_a?(String)
+      raise Error.new("#{key} must not be blank", code: -32602) if !allow_blank && value.blank?
+
+      value
+    end
+
+    def optional_boolean_argument(arguments, key)
+      value = arguments[key]
+      if value == true || value == false
+        value
+      else
+        raise Error.new("#{key} must be a boolean", code: -32602)
+      end
+    end
+
+    def optional_string_array_argument(arguments, key)
+      value = arguments[key]
+      unless value.is_a?(Array) && value.all? { |item| item.is_a?(String) }
+        raise Error.new("#{key} must be an array of strings", code: -32602)
+      end
+
+      value
     end
 
     def limit_for(arguments, default: 25, maximum: 50)
-      (arguments["limit"].presence || default).to_i.clamp(1, maximum)
+      return default unless arguments.key?("limit") && !arguments["limit"].nil?
+
+      value = arguments["limit"]
+      unless value.is_a?(Integer)
+        raise Error.new("limit must be an integer", code: -32602)
+      end
+
+      value.clamp(1, maximum)
+    end
+
+    def card_update_attributes(arguments)
+      {}.tap do |attributes|
+        if arguments.key?("title")
+          attributes["title"] = required_argument(arguments, "title")
+        end
+        if arguments.key?("description")
+          attributes["description"] = optional_string_argument(arguments, "description", allow_nil: true, allow_blank: true)
+        end
+      end
     end
 
     def apply_card_workflow(card, arguments)
-      apply_golden(card, arguments["golden"]) if arguments.key?("golden")
-      apply_tags(card, arguments["tag_titles"]) if arguments.key?("tag_titles")
-      apply_steps(card, arguments["steps"]) if arguments.key?("steps")
+      apply_golden(card, optional_boolean_argument(arguments, "golden")) if arguments.key?("golden")
+      apply_tags(card, optional_string_array_argument(arguments, "tag_titles")) if arguments.key?("tag_titles")
+      apply_steps(card, optional_string_array_argument(arguments, "steps")) if arguments.key?("steps")
     end
 
     def column_update_attributes(arguments)
-      arguments.slice("name", "color").tap do |attributes|
-        raise Error.new("name or color is required", code: -32602) if attributes.empty?
+      {}.tap do |attributes|
+        if arguments.key?("name")
+          attributes["name"] = required_argument(arguments, "name")
+        end
+        if arguments.key?("color")
+          attributes["color"] = column_color_value(required_argument(arguments, "color"))
+        end
 
-        attributes["color"] = column_color_value(attributes["color"]) if attributes.key?("color")
+        raise Error.new("name or color is required", code: -32602) if attributes.empty?
       end
     end
 
@@ -711,10 +800,10 @@ class Mcp::Toolbox
       end
     end
 
-    def move_target_column(card, arguments)
-      return card.board.columns.find(arguments["column_id"]) if arguments["column_id"].present?
+    def move_target_column(card, column_id, target)
+      return card.board.columns.find(column_id) if column_id.present?
 
-      case normalized_move_target(move_target(arguments))
+      case normalized_move_target(target)
       when "backlog"
         card.board.columns.sorted.first || raise(Error.new("Column not found", code: -32004))
       when "next"
@@ -722,13 +811,15 @@ class Mcp::Toolbox
       when ""
         raise Error.new("target or column_id is required", code: -32602)
       else
-        card.board.columns.detect { |column| normalized_move_target(column.name) == normalized_move_target(move_target(arguments)) } ||
+        card.board.columns.detect { |column| normalized_move_target(column.name) == normalized_move_target(target) } ||
           raise(Error.new("Column not found", code: -32004))
       end
     end
 
     def move_target(arguments)
-      (arguments["target"].presence || arguments["destination"]).to_s.strip
+      target = optional_string_argument(arguments, "target", allow_nil: true, allow_blank: true)
+      destination = optional_string_argument(arguments, "destination", allow_nil: true, allow_blank: true)
+      (target.presence || destination).to_s.strip
     end
 
     def normalized_move_target(target)
