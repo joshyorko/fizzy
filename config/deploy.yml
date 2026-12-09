@@ -74,7 +74,8 @@ env:
     SOLID_QUEUE_IN_PUMA: true # Run background jobs in the app container
     OAUTH_ACCEPTANCE_ENABLED: true
     OAUTH_CIMD_ENABLED: true
-    OAUTH_CIMD_ALLOWED_HOSTS: "mcp.claude.ai claude.ai claude.com chatgpt.com www.perplexity.ai platform.muse.ai"
+    OAUTH_CIMD_OPEN_REGISTRATION: true
+    OAUTH_CIMD_ALLOWED_HOSTS: "mcp.claude.ai claude.ai claude.com chatgpt.com www.perplexity.ai platform.muse.ai executor.sh"
     ACTIVE_STORAGE_SERVICE: s3
     S3_ENDPOINT: <%= s3_endpoint %>
     CSP_CONNECT_SRC: <%= s3_csp_sources.uniq.join(" ") %>

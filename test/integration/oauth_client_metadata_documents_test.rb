@@ -131,6 +131,155 @@ class OauthClientMetadataDocumentsTest < ActionDispatch::IntegrationTest
     assert_equal "read write", response.parsed_body["scope"]
   end
 
+  test "Executor connects with its published document and callback even when open registration is off" do
+    url = "https://executor.sh/oauth/client-metadata.json"
+    callback = "https://executor.sh/api/oauth/callback"
+    stub_request(:get, url).to_return \
+      status: 200, body: file_fixture("oauth/executor_client_metadata.json").read, headers: { content_type: "application/json" }
+    sign_in_as :david
+
+    with_oauth_config(cimd_open_registration: false) do
+      untenanted do
+        resource = mcp_url(script_name: nil)
+        params = authorization.merge(client_id: url, redirect_uri: callback, resource: resource)
+
+        get new_oauth_authorization_path, params: params
+
+        assert_response :success
+        assert_select ".oauth-client__name bdi", text: "Executor"
+        assert_select ".oauth-client__byline", text: "Name set by the app at executor.sh"
+        assert_select ".oauth-client__warning", count: 0
+
+        post oauth_authorization_path, params: params.merge(account_id: accounts(:'37s').id)
+
+        assert_response :redirect
+        assert response.location.start_with?("#{callback}?")
+        code = Rack::Utils.parse_query(URI.parse(response.location).query)["code"]
+        client = Oauth::Client.find_presented(url)
+        assert client.metadata_document?
+        assert_not client.open_tier?
+
+        post oauth_token_path, params: {
+          grant_type: "authorization_code",
+          client_id: url,
+          code: code,
+          redirect_uri: callback,
+          code_verifier: CODE_VERIFIER,
+          resource: resource
+        }, as: :json
+
+        assert_response :success
+        assert_equal "read write", response.parsed_body["scope"]
+        assert_predicate response.parsed_body["refresh_token"], :present?
+        access_token = response.parsed_body["access_token"]
+
+        post mcp_path,
+          params: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "account_list", arguments: {} } }.to_json,
+          headers: { "CONTENT_TYPE" => "application/json", "ACCEPT" => "application/json", "Authorization" => "Bearer #{access_token}" }
+
+        assert_response :success
+        assert_equal [ accounts(:'37s').id ], response.parsed_body.dig("result", "structuredContent", "accounts").pluck("id")
+      end
+    end
+  end
+
+  test "open tier allows an arbitrary valid HTTPS CIMD client with warning and account-bound MCP scope" do
+    sign_in_as :david
+
+    untenanted do
+      resource = mcp_url(script_name: nil)
+      params = open_authorization.merge(resource: resource)
+
+      get new_oauth_authorization_path, params: params
+
+      assert_response :success
+      assert_select ".oauth-client__name bdi", text: "Tools"
+      assert_select ".oauth-client__warning", text: /We don.t know this app\. Only authorize it if you trust tools\.example\.com\./
+
+      post oauth_authorization_path, params: params.merge(account_id: accounts(:'37s').id)
+
+      assert_response :redirect
+      assert response.location.start_with?("#{OPEN_CALLBACK}?")
+      code = Rack::Utils.parse_query(URI.parse(response.location).query)["code"]
+      assert Oauth::Client.find_presented(OPEN_URL).open_tier?
+
+      post oauth_token_path, params: {
+        grant_type: "authorization_code",
+        client_id: OPEN_URL,
+        code: code,
+        redirect_uri: OPEN_CALLBACK,
+        code_verifier: CODE_VERIFIER,
+        resource: resource
+      }, as: :json
+
+      assert_response :success
+      access_token = response.parsed_body["access_token"]
+
+      post mcp_path,
+        params: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "account_list", arguments: {} } }.to_json,
+        headers: { "CONTENT_TYPE" => "application/json", "ACCEPT" => "application/json", "Authorization" => "Bearer #{access_token}" }
+
+      assert_response :success
+      assert_equal [ accounts(:'37s').id ], response.parsed_body.dig("result", "structuredContent", "accounts").pluck("id")
+    end
+  end
+
+  test "unauthenticated requests never trigger open-tier metadata fetches" do
+    stub = stub_request(:get, OPEN_URL)
+
+    untenanted { get new_oauth_authorization_path, params: open_authorization }
+
+    assert_response :redirect
+    assert_not_requested stub
+  end
+
+  test "open tier refuses private SSRF addresses and redirect responses" do
+    sign_in_as :david
+
+    stub_dns_resolution("127.0.0.1")
+    untenanted { get new_oauth_authorization_path, params: open_authorization }
+    assert_response :bad_request
+    assert_select "[data-oauth-error=?]", "invalid_client_metadata"
+
+    stub_dns_resolution("160.79.104.10")
+    stub_request(:get, OPEN_URL).to_return(status: 302, headers: { "Location" => "https://other.example.com/client.json" })
+    untenanted { get new_oauth_authorization_path, params: open_authorization }
+    assert_response :bad_request
+    assert_select "[data-oauth-error=?]", "invalid_client_metadata"
+  end
+
+  test "blocked domain overrides even a recognized host such as executor.sh" do
+    url = "https://executor.sh/oauth/client-metadata.json"
+    callback = "https://executor.sh/api/oauth/callback"
+    stub = stub_request(:get, url)
+    sign_in_as :david
+
+    with_oauth_config(cimd_blocked_domains: %w[ executor.sh ]) do
+      untenanted { get new_oauth_authorization_path, params: authorization.merge(client_id: url, redirect_uri: callback) }
+    end
+
+    assert_response :bad_request
+    assert_select "p", text: Oauth::AuthorizationsController::UNKNOWN_CLIENT_MESSAGE
+    assert_not_requested stub
+  end
+
+  test "while open registration is off, an executor lookalike host is rejected as unknown and never fetched" do
+    lookalike_url = "https://executor.sh.example.com/oauth/client-metadata.json"
+    lookalike_callback = "https://executor.sh.example.com/api/oauth/callback"
+    stub = stub_request(:get, lookalike_url)
+    sign_in_as :david
+
+    with_oauth_config(cimd_open_registration: false) do
+      untenanted do
+        get new_oauth_authorization_path, params: authorization.merge(client_id: lookalike_url, redirect_uri: lookalike_callback)
+      end
+    end
+
+    assert_response :bad_request
+    assert_select "p", text: Oauth::AuthorizationsController::UNKNOWN_CLIENT_MESSAGE
+    assert_not_requested stub
+  end
+
   test "switching who is signed in registers nothing" do
     sign_in_as :david
 
