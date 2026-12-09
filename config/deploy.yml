@@ -126,9 +126,11 @@ asset_path: /rails/public/assets
 # Keep builder config available for manual fallback deploys.
 builder:
   arch: amd64
+<% if ENV["GITHUB_ACTIONS"] == "true" %>
   cache:
     type: gha
     options: mode=max,scope=fizzy-self-hosted-amd64
+<% end %>
   args:
     OCI_SOURCE: <%= source_url %>
     OCI_DESCRIPTION: <%= image_description %>
