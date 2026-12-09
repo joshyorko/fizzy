@@ -8,24 +8,30 @@ class Mcp::Resources
     @url_context = url_context
   end
 
-  def list
-    [
+  def list(include_ui: false)
+    items = [
       resource("fizzy://accounts", "Accounts", "Accessible Fizzy accounts")
     ] + each_account.flat_map { |account, user| account_resources(account, user) }
+
+    include_ui ? items + Mcp::Apps.resources : items
   end
 
   def read(uri)
-    payload = payload_for(uri)
+    if Mcp::Apps.ui_uri?(uri)
+      Mcp::Apps.read(uri)
+    else
+      payload = payload_for(uri)
 
-    {
-      contents: [
-        {
-          uri: uri,
-          mimeType: "application/json",
-          text: JSON.pretty_generate(payload)
-        }
-      ]
-    }
+      {
+        contents: [
+          {
+            uri: uri,
+            mimeType: "application/json",
+            text: JSON.pretty_generate(payload)
+          }
+        ]
+      }
+    end
   end
 
   private

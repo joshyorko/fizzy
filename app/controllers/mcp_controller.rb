@@ -17,7 +17,8 @@ class McpController < ApplicationController
       protocolVersion: Mcp::Server::PROTOCOL_VERSION,
       capabilities: {
         tools: { listChanged: false },
-        resources: { listChanged: false }
+        resources: { listChanged: false },
+        extensions: Mcp::Apps.capability
       },
       endpoint: mcp_url(script_name: nil),
       authorization_server: oauth_authorization_server_url(script_name: nil),
