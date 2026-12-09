@@ -8,24 +8,32 @@ class Mcp::Resources
     @url_context = url_context
   end
 
-  def list
-    [
+  def list(include_ui: false)
+    items = [
       resource("fizzy://accounts", "Accounts", "Accessible Fizzy accounts")
     ] + each_account.flat_map { |account, user| account_resources(account, user) }
+
+    include_ui ? items + Mcp::Apps.resource_definitions : items
   end
 
   def read(uri)
-    payload = payload_for(uri)
+    raise Error.new("Unsupported resource URI", code: -32602) unless uri.is_a?(String) && uri.present?
 
-    {
-      contents: [
-        {
-          uri: uri,
-          mimeType: "application/json",
-          text: JSON.pretty_generate(payload)
-        }
-      ]
-    }
+    if Mcp::Apps.ui_uri?(uri)
+      Mcp::Apps.read(uri)
+    else
+      payload = payload_for(uri)
+
+      {
+        contents: [
+          {
+            uri: uri,
+            mimeType: "application/json",
+            text: JSON.pretty_generate(payload)
+          }
+        ]
+      }
+    end
   end
 
   private
@@ -61,7 +69,7 @@ class Mcp::Resources
       in [ "accounts", account_id, "overview" ]
         with_account(account_id) { |account, user| overview_hash(account, user) }
       in [ "accounts", account_id, "boards", board_id ]
-        with_account(account_id) { |_account, user| board_resource_hash(user.boards.find(board_id)) }
+        with_account(account_id) { |_account, user| board_resource_hash(user.boards.includes(:columns).find(board_id)) }
       in [ "accounts", account_id, "cards", card_id ]
         with_account(account_id) { |account, user| card_resource_hash(account, find_card_for_user(user, card_id)) }
       else
@@ -70,17 +78,16 @@ class Mcp::Resources
     end
 
     def uri_segments(uri)
-      raw_uri = uri.to_s
-      raise Error.new("Unsupported resource URI", code: -32602) unless raw_uri.start_with?("fizzy://")
+      raise Error.new("Unsupported resource URI", code: -32602) unless uri.start_with?("fizzy://")
 
-      raw_uri.delete_prefix("fizzy://").split("/").reject(&:blank?)
+      uri.delete_prefix("fizzy://").split("/").reject(&:blank?)
     end
 
     def overview_hash(account, user)
       {
         account: account_hash(account, user),
-        boards: user.boards.ordered_by_recently_accessed.limit(25).map { |board| board_hash(board) },
-        recent_cards: user.accessible_cards.published.latest.limit(25).map { |card| card_summary_hash(account, card) }
+        boards: user.boards.ordered_by_recently_accessed.includes(:columns).limit(25).map { |board| board_hash(board) },
+        recent_cards: user.accessible_cards.published.preloaded.latest.limit(25).map { |card| card_summary_hash(account, card) }
       }
     end
 
@@ -89,7 +96,7 @@ class Mcp::Resources
         board: board_hash(board),
         columns: board.columns.sorted.map { |column| column_hash(column) },
         system_columns: Board.system_column_names,
-        recent_cards: board.cards.published.latest.limit(25).map { |card| card_summary_hash(board.account, card) }
+        recent_cards: board.cards.published.preloaded.latest.limit(25).map { |card| card_summary_hash(board.account, card) }
       }
     end
 
@@ -99,6 +106,7 @@ class Mcp::Resources
           description: card.description.to_plain_text.truncate(1_000),
           tags: card.tags.alphabetically.map(&:hashtag),
           golden: card.golden?,
+          assignees: card.assignees.active.alphabetically.map { |assignee| { id: assignee.id, name: assignee.name } },
           steps: card.steps.order(:created_at, :id).map { |step| { id: step.id, content: step.content, completed: step.completed? } }
         )
       }

@@ -9,6 +9,12 @@ class McpController < ApplicationController
   before_action :validate_origin
   before_action :authenticate_access_token, except: :discovery
 
+  NAMED_METHODS = {
+    "tools/call" => "name",
+    "resources/read" => "uri",
+    "prompts/get" => "name"
+  }.freeze
+
   def discovery
     render json: {
       name: "fizzy",
@@ -17,7 +23,8 @@ class McpController < ApplicationController
       protocolVersion: Mcp::Server::PROTOCOL_VERSION,
       capabilities: {
         tools: { listChanged: false },
-        resources: { listChanged: false }
+        resources: { listChanged: false },
+        extensions: Mcp::Apps.server_extension_capability
       },
       endpoint: mcp_url(script_name: nil),
       authorization_server: oauth_authorization_server_url(script_name: nil),
@@ -46,6 +53,7 @@ class McpController < ApplicationController
       head :accepted
     end
   rescue JSON::ParserError
+    response.headers["Cache-Control"] = "no-store"
     render status: :bad_request, json: json_rpc_error(nil, -32700, "Parse error")
   end
 
@@ -76,12 +84,13 @@ class McpController < ApplicationController
         Current.identity = @access_token.identity
       else
         response.headers["WWW-Authenticate"] = bearer_challenge(error: "invalid_token", error_description: "Missing or invalid bearer token")
+        response.headers["Cache-Control"] = "no-store"
         render status: :unauthorized, json: { error: "unauthorized" }
       end
     end
 
     def usable_for_mcp?(access_token)
-      access_token.personal? || !access_token.audienced? || access_token.audience == mcp_resource_url
+      !access_token.delegated? && (access_token.personal? || !access_token.audienced? || access_token.audience == mcp_resource_url)
     end
 
     def bearer_challenge(error: nil, error_description: nil, scope: nil)
@@ -129,23 +138,28 @@ class McpController < ApplicationController
         (metadata.key?("io.modelcontextprotocol/protocolVersion") || metadata.key?("io.modelcontextprotocol/clientCapabilities"))
       return unless modern_protocol? || has_protocol_metadata
 
-      unless message.is_a?(Hash) && message["jsonrpc"] == "2.0" && message["method"].is_a?(String)
+      unless message.is_a?(Hash) && message["jsonrpc"] == "2.0" && message["method"].is_a?(String) && message["method"].present?
         return [ -32600, "Invalid Request" ]
       end
-      unless message["id"].is_a?(String) || message["id"].is_a?(Numeric)
+
+      unless valid_modern_id?(message)
         return [ -32600, "Invalid Request" ]
       end
+
       return [ -32602, "Invalid request metadata" ] unless params.is_a?(Hash) && metadata.is_a?(Hash)
       return [ -32602, "Protocol version metadata is required" ] unless body_version.is_a?(String) && body_version.present?
 
       unless modern_protocol? && body_version == request.headers["MCP-Protocol-Version"] &&
-          message["method"] == request.headers["Mcp-Method"]
+          valid_header_chars?(request.headers["Mcp-Method"]) && message["method"] == request.headers["Mcp-Method"]
         return [ -32020, "Header mismatch" ]
       end
 
-      name_key = { "tools/call" => "name", "resources/read" => "uri", "prompts/get" => "name" }[message["method"]]
-      if name_key && (!params[name_key].is_a?(String) || params[name_key].blank? || decoded_name_header != params[name_key])
-        return [ -32020, "Header mismatch: Mcp-Name" ]
+      if name_error = name_header_error(message["method"], params)
+        return name_error
+      end
+
+      if param_error = parameter_headers_error(message["method"], params)
+        return param_error
       end
 
       unless metadata["io.modelcontextprotocol/clientCapabilities"].is_a?(Hash)
@@ -153,14 +167,87 @@ class McpController < ApplicationController
       end
     end
 
-    def decoded_name_header
-      value = request.headers["Mcp-Name"].to_s
-      return unless value.match?(/\A[\x20-\x7e\t]*\z/) && value == value.strip
-
-      if value.start_with?("=?base64?") && value.end_with?("?=")
-        Base64.strict_decode64(value.delete_prefix("=?base64?").delete_suffix("?=")).force_encoding(Encoding::UTF_8)
+    def valid_modern_id?(message)
+      if message["method"].start_with?("notifications/") && !message.key?("id")
+        true
       else
-        value
+        message["id"].is_a?(String) || message["id"].is_a?(Numeric)
+      end
+    end
+
+    def name_header_error(method, params)
+      if name_key = NAMED_METHODS[method]
+        expected_name = params[name_key]
+        if !expected_name.is_a?(String) || expected_name.blank? || decoded_header_value(request.headers["Mcp-Name"]) != expected_name
+          [ -32020, "Header mismatch: Mcp-Name" ]
+        end
+      elsif request.headers["Mcp-Name"].present? && decoded_header_value(request.headers["Mcp-Name"]).nil?
+        [ -32020, "Header mismatch: Mcp-Name" ]
+      end
+    end
+
+    def parameter_headers_error(method, params)
+      return unless method == "tools/call" && params["name"].is_a?(String)
+
+      header_params = Mcp::Toolbox.header_parameters_for(params["name"])
+      return if header_params.empty?
+
+      arguments = params["arguments"]
+      return unless arguments.is_a?(Hash)
+
+      header_params.each do |spec|
+        header_name = spec[:header]
+        raw_header = request.headers[header_name]
+        body_value = extract_parameter_value(arguments, spec[:path])
+
+        if body_value.nil?
+          return [ -32020, "Header mismatch: #{header_name}" ] if raw_header.present?
+        else
+          decoded = decoded_header_value(raw_header)
+          unless !decoded.nil? && header_value_matches?(decoded, body_value, spec[:type])
+            return [ -32020, "Header mismatch: #{header_name}" ]
+          end
+        end
+      end
+
+      nil
+    end
+
+    def extract_parameter_value(arguments, path)
+      path.reduce(arguments) do |current, key|
+        break nil unless current.is_a?(Hash) && current.key?(key)
+
+        current[key]
+      end
+    end
+
+    def header_value_matches?(header_value, body_value, type)
+      case type.to_s
+      when "integer"
+        return false unless body_value.is_a?(Integer) || (body_value.is_a?(Float) && body_value == body_value.to_i)
+
+        Integer(header_value, 10) == body_value.to_i
+      when "boolean"
+        (body_value == true && header_value == "true") || (body_value == false && header_value == "false")
+      else
+        body_value.is_a?(String) && header_value == body_value
+      end
+    rescue ArgumentError
+      false
+    end
+
+    def valid_header_chars?(value)
+      value.is_a?(String) && value.match?(/\A[\x20-\x7e\t]*\z/) && value == value.strip
+    end
+
+    def decoded_header_value(raw_value)
+      return nil unless raw_value.is_a?(String) && valid_header_chars?(raw_value)
+
+      if raw_value.start_with?("=?base64?") && raw_value.end_with?("?=")
+        decoded = Base64.strict_decode64(raw_value.delete_prefix("=?base64?").delete_suffix("?=")).force_encoding(Encoding::UTF_8)
+        decoded if decoded.valid_encoding?
+      else
+        raw_value
       end
     rescue ArgumentError
       nil

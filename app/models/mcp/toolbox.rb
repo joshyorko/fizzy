@@ -14,91 +14,169 @@ class Mcp::Toolbox
     end
   end
 
-  WRITE_TOOLS = %w[ column_update card_create card_update move_card comment_create ].freeze
+  WRITE_TOOLS = %w[ column_update card_create card_update move_card comment_create card_assign step_update step_create ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
+  CARD_INDEX_VALUES = %w[ all maybe closed not_now stalled postponing_soon golden ].freeze
+  CARD_SORT_VALUES = %w[ latest newest oldest ].freeze
 
   class << self
-    def tool_definitions
-      all_tool_definitions.reject { |tool| tool_disabled?(tool[:name]) }
+    def tool_definitions(include_write: true, include_ui: false)
+      all_tool_definitions(include_ui: include_ui).reject do |tool|
+        tool_disabled?(tool[:name]) || (!include_write && write_tool_name?(tool[:name]))
+      end
+    end
+
+    def tool_definition(name, include_ui: false)
+      tool_definitions(include_write: true, include_ui: include_ui).find { |tool| tool[:name] == name }
+    end
+
+    def header_parameters_for(tool_name)
+      definition = tool_definition(tool_name)
+      return [] unless definition
+
+      extract_header_parameters(definition.dig(:inputSchema, :properties), [])
+    end
+
+    def write_tool_name?(name)
+      name.in?(WRITE_TOOLS)
     end
 
     private
-      def all_tool_definitions
+      def extract_header_parameters(properties, path)
+        return [] unless properties.is_a?(Hash)
+
+        properties.flat_map do |key, schema|
+          next [] unless schema.is_a?(Hash)
+
+          current_path = path + [ key.to_s ]
+          entries = []
+
+          if (header_name = schema[:"x-mcp-header"] || schema["x-mcp-header"]).present?
+            entries << { path: current_path, header: "Mcp-Param-#{header_name}", type: schema[:type] || schema["type"] }
+          end
+
+          if schema[:properties].is_a?(Hash)
+            entries.concat(extract_header_parameters(schema[:properties], current_path))
+          end
+
+          entries
+        end
+      end
+
+      def all_tool_definitions(include_ui: false)
         [
-        read_tool("search", "Search cards", "Use this when the user wants to find Fizzy cards by text.", {
-          query: string_schema("Search terms")
-        }, required: [ "query" ]),
-        read_tool("fetch", "Fetch card", "Use this when the user wants the full details for one Fizzy card found by search.", {
-          id: string_schema("Card id returned by search")
-        }, required: [ "id" ]),
-        read_tool("identity_show", "Show identity", "Use this when the user asks which Fizzy identity is connected.", {}),
-        read_tool("account_list", "List accounts", "Use this when the user needs to choose or confirm a Fizzy account.", {}),
-        read_tool("board_list", "List boards", "Use this when the user wants to see accessible Fizzy boards in an account.", {
-          account_id: string_schema("Account id or account slug"),
-          limit: integer_schema("Maximum results")
-        }, required: [ "account_id" ]),
-        read_tool("board_show", "Show board", "Use this when the user wants details and active workflow columns for one Fizzy board.", {
-          account_id: string_schema("Account id or account slug"),
-          board_id: string_schema("Board id")
-        }, required: [ "account_id", "board_id" ]),
-        read_tool("column_list", "List columns", "Use this when the user wants the active workflow columns on a Fizzy board. System columns such as Maybe?, Not Now, and Done are not user-created workflow columns.", {
-          account_id: string_schema("Account id or account slug"),
-          board_id: string_schema("Board id")
-        }, required: [ "account_id", "board_id" ]),
-        write_tool("column_update", "Update column", "Use this when the user wants to rename an active Fizzy workflow column or change its color. Use column_list first if you know the column name but not the id. System columns such as Maybe?, Not Now, and Done do not have editable colors.", {
-          account_id: string_schema("Account id or account slug"),
-          board_id: string_schema("Board id"),
-          column_id: string_schema("Column id"),
-          name: string_schema("Column name"),
-          color: column_color_schema
-        }, required: [ "account_id", "board_id", "column_id" ]),
-        read_tool("card_list", "List cards", "Use this when the user wants accessible cards in an account, board, or active workflow column.", {
-          account_id: string_schema("Account id or account slug"),
-          board_id: string_schema("Board id"),
-          column_id: string_schema("Column id"),
-          limit: integer_schema("Maximum results")
-        }, required: [ "account_id" ]),
-        read_tool("card_show", "Show card", "Use this when the user wants details for one Fizzy card.", {
-          account_id: string_schema("Account id or account slug"),
-          card_id: string_schema("Card id or card number")
-        }, required: [ "card_id" ]),
-        write_tool("card_create", "Create card", "Use this when the user wants a new published card on a Fizzy board.", {
-          account_id: string_schema("Account id or account slug"),
-          board_id: string_schema("Board id"),
-          column_id: string_schema("Column id"),
-          title: string_schema("Card title"),
-          description: rich_text_schema("Card description"),
-          tag_titles: array_schema("Tag titles to apply, with or without leading #. Use #agent-instructions, #move-to-done, #close-on-complete, or #move-to-<column> for agent workflow cards."),
-          steps: array_schema("Checklist step contents to create on the card. Existing matching steps are not duplicated."),
-          golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker.")
-        }, required: [ "account_id", "board_id", "title" ]),
-        write_tool("card_update", "Update card", "Use this when the user wants to edit a Fizzy card's title, description, active workflow column, tags, checklist steps, or golden marker.", {
-          account_id: string_schema("Account id or account slug"),
-          card_id: string_schema("Card id or card number"),
-          title: string_schema("Card title"),
-          description: rich_text_schema("Card description"),
-          column_id: string_schema("Column id"),
-          tag_titles: array_schema("Tag titles to apply, with or without leading #. Use #agent-instructions, #move-to-done, #close-on-complete, or #move-to-<column> for agent workflow cards."),
-          steps: array_schema("Checklist step contents to create on the card. Existing matching steps are not duplicated."),
-          golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker.")
-        }, required: [ "card_id" ], destructive: true),
-        write_tool("move_card", "Move card", "Use this when the user wants to move a Fizzy card. Use target \"done\", \"not_now\", or \"maybe\" for Fizzy system columns; use column_id or an active workflow column name for ordinary board columns.", {
-          account_id: string_schema("Account id or account slug"),
-          card_id: string_schema("Card id or card number"),
-          target: string_schema("Move target: done, not_now, maybe, backlog, next, or exact active workflow column name"),
-          destination: string_schema("Alias for target, accepted for compatibility"),
-          column_id: string_schema("Column id. When present, this takes precedence over target.")
-        }, required: [ "card_id" ]),
-        read_tool("comment_list", "List comments", "Use this when the user wants comments on a Fizzy card.", {
-          account_id: string_schema("Account id or account slug"),
-          card_id: string_schema("Card id or card number"),
-          limit: integer_schema("Maximum results")
-        }, required: [ "card_id" ]),
-        write_tool("comment_create", "Create comment", "Use this when the user wants to add a comment to a Fizzy card.", {
-          account_id: string_schema("Account id or account slug"),
-          card_id: string_schema("Card id or card number"),
-          body: rich_text_schema("Comment body")
-        }, required: [ "card_id", "body" ])
+          read_tool("search", "Search cards", "Use this when the user wants to find Fizzy cards by text.", {
+            query: string_schema("Search terms")
+          }, required: [ "query" ], include_ui: include_ui),
+          read_tool("fetch", "Fetch card", "Use this when the user wants the full details for one Fizzy card found by search.", {
+            id: string_schema("Card id returned by search")
+          }, required: [ "id" ], include_ui: include_ui),
+          read_tool("identity_show", "Show identity", "Use this when the user asks which Fizzy identity is connected.", {}, include_ui: include_ui),
+          read_tool("account_list", "List accounts", "Use this when the user needs to choose or confirm a Fizzy account.", {}, include_ui: include_ui),
+          read_tool("board_list", "List boards", "Use this when the user wants to see accessible Fizzy boards in an account.", {
+            account_id: string_schema("Account id or account slug"),
+            limit: integer_schema("Maximum results"),
+            page: page_schema
+          }, required: [ "account_id" ], include_ui: include_ui),
+          read_tool("board_show", "Show board", "Use this when the user wants details and active workflow columns for one Fizzy board.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Board id")
+          }, required: [ "account_id", "board_id" ], include_ui: include_ui),
+          read_tool("column_list", "List columns", "Use this when the user wants the active workflow columns on a Fizzy board. System columns such as Maybe?, Not Now, and Done are not user-created workflow columns.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Board id")
+          }, required: [ "account_id", "board_id" ], include_ui: include_ui),
+          write_tool("column_update", "Update column", "Use this when the user wants to rename an active Fizzy workflow column or change its color. Use column_list first if you know the column name but not the id. System columns such as Maybe?, Not Now, and Done do not have editable colors.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Board id"),
+            column_id: string_schema("Column id"),
+            name: string_schema("Column name"),
+            color: column_color_schema
+          }, required: [ "account_id", "board_id", "column_id" ], idempotent: true, include_ui: include_ui),
+          read_tool("card_list", "List cards", "Use this when the user wants accessible cards in an account, board, or active workflow column.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Board id"),
+            column_id: string_schema("Column id"),
+            indexed_by: string_schema("Card set filter: #{CARD_INDEX_VALUES.join(', ')}"),
+            sorted_by: string_schema("Sort order: #{CARD_SORT_VALUES.join(', ')}"),
+            tag: string_schema("Filter by tag title, with or without leading #"),
+            assignee_id: string_schema("Filter by assigned user id"),
+            query: string_schema("Optional text search filter within the matching cards"),
+            limit: integer_schema("Maximum results"),
+            page: page_schema
+          }, required: [ "account_id" ], include_ui: include_ui),
+          read_tool("card_show", "Show card", "Use this when the user wants details for one Fizzy card.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number")
+          }, required: [ "card_id" ], include_ui: include_ui),
+          write_tool("card_create", "Create card", "Use this when the user wants a new published card on a Fizzy board.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Board id"),
+            column_id: string_schema("Column id"),
+            title: string_schema("Card title"),
+            description: rich_text_schema("Card description"),
+            tag_titles: array_schema("Tag titles to apply, with or without leading #. Use #agent-instructions, #move-to-done, #close-on-complete, or #move-to-<column> for agent workflow cards."),
+            steps: array_schema("Checklist step contents to create on the card. Existing matching steps are not duplicated."),
+            golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker.")
+          }, required: [ "account_id", "board_id", "title" ], include_ui: include_ui),
+          write_tool("card_update", "Update card", "Use this when the user wants to edit a Fizzy card's title, description, active workflow column, tags, checklist steps, or golden marker.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            title: string_schema("Card title"),
+            description: rich_text_schema("Card description"),
+            column_id: string_schema("Column id"),
+            tag_titles: array_schema("Tag titles to apply, with or without leading #. Use #agent-instructions, #move-to-done, #close-on-complete, or #move-to-<column> for agent workflow cards."),
+            steps: array_schema("Checklist step contents to create on the card. Existing matching steps are not duplicated."),
+            golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker.")
+          }, required: [ "card_id" ], destructive: true, idempotent: true, include_ui: include_ui),
+          write_tool("move_card", "Move card", "Use this when the user wants to move a Fizzy card. Use target \"done\", \"not_now\", or \"maybe\" for Fizzy system columns; use column_id or an active workflow column name for ordinary board columns.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            target: string_schema("Move target: done, not_now, maybe, backlog, next, or exact active workflow column name"),
+            destination: string_schema("Alias for target, accepted for compatibility"),
+            column_id: string_schema("Column id. When present, this takes precedence over target.")
+          }, required: [ "card_id" ], idempotent: true, include_ui: include_ui),
+          write_tool("card_assign", "Assign card", "Use this when the user wants to assign or unassign a board member on a Fizzy card. Omit assigned to toggle, or pass true/false to set assignment state explicitly.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            assignee_id: string_schema("User id of an active board member"),
+            assigned: boolean_schema("Optional explicit assignment state: true to assign, false to unassign; omit to toggle")
+          }, required: [ "card_id", "assignee_id" ], include_ui: include_ui),
+          write_tool("step_create", "Create checklist step", "Use this when the user wants to add a checklist step to a Fizzy card.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            content: string_schema("Checklist step text")
+          }, required: [ "card_id", "content" ], include_ui: include_ui),
+          write_tool("step_update", "Update checklist step", "Use this when the user wants to mark a checklist step completed or incomplete, or edit its text.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            step_id: string_schema("Checklist step id"),
+            completed: boolean_schema("Whether the checklist step is completed"),
+            content: string_schema("Updated checklist step text")
+          }, required: [ "card_id", "step_id" ], idempotent: true, include_ui: include_ui),
+          read_tool("user_list", "List users", "Use this when the user wants to list active users in an account or members with access to a board.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Optional board id to list only users with access to that board"),
+            limit: integer_schema("Maximum results"),
+            page: page_schema
+          }, required: [ "account_id" ], include_ui: include_ui),
+          read_tool("tag_list", "List tags", "Use this when the user wants to see tags used in an account or on a board.", {
+            account_id: string_schema("Account id or account slug"),
+            board_id: string_schema("Optional board id to list only tags used on that board"),
+            limit: integer_schema("Maximum results"),
+            page: page_schema
+          }, required: [ "account_id" ], include_ui: include_ui),
+          read_tool("comment_list", "List comments", "Use this when the user wants comments on a Fizzy card.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            limit: integer_schema("Maximum results"),
+            page: page_schema
+          }, required: [ "card_id" ], include_ui: include_ui),
+          write_tool("comment_create", "Create comment", "Use this when the user wants to add a comment to a Fizzy card.", {
+            account_id: string_schema("Account id or account slug"),
+            card_id: string_schema("Card id or card number"),
+            body: rich_text_schema("Comment body")
+          }, required: [ "card_id", "body" ], include_ui: include_ui)
         ]
       end
 
@@ -110,21 +188,25 @@ class Mcp::Toolbox
         name.in?(disabled_tool_names) || "_#{name}".in?(disabled_tool_names)
       end
 
-      def read_tool(name, title, description, properties, required: [])
-        tool(name, title, description, properties, required: required, scopes: [ "read" ], read_only: true)
+      def read_tool(name, title, description, properties, required: [], include_ui: false)
+        tool(name, title, description, properties, required: required, scopes: [ "read" ], read_only: true, idempotent: true, include_ui: include_ui)
       end
 
-      def write_tool(name, title, description, properties, required: [], destructive: false)
-        tool(name, title, description, properties, required: required, scopes: [ "read", "write" ], read_only: false, destructive: destructive)
+      def write_tool(name, title, description, properties, required: [], destructive: false, idempotent: false, include_ui: false)
+        tool(name, title, description, properties, required: required, scopes: [ "read", "write" ], read_only: false, destructive: destructive, idempotent: idempotent, include_ui: include_ui)
       end
 
-      def tool(name, title, description, properties, required:, scopes:, read_only:, destructive: false)
+      def tool(name, title, description, properties, required:, scopes:, read_only:, destructive: false, idempotent: false, include_ui: false)
         security_schemes = [ { type: "oauth2", scopes: scopes } ]
         input_schema = {
           type: "object",
           properties: properties,
           required: required
         }
+        meta = { securitySchemes: security_schemes }
+        if include_ui && (ui_meta = Mcp::Apps.tool_meta(name))
+          meta[:ui] = ui_meta
+        end
 
         {
           name: name,
@@ -132,9 +214,14 @@ class Mcp::Toolbox
           description: description,
           inputSchema: input_schema,
           outputSchema: output_schema_for(name),
-          annotations: { readOnlyHint: read_only, destructiveHint: destructive, openWorldHint: false },
+          annotations: {
+            readOnlyHint: read_only,
+            destructiveHint: destructive,
+            idempotentHint: idempotent,
+            openWorldHint: false
+          },
           securitySchemes: security_schemes,
-          _meta: { securitySchemes: security_schemes }
+          _meta: meta
         }
       end
 
@@ -165,6 +252,10 @@ class Mcp::Toolbox
         { type: "integer", description: description, minimum: 1, maximum: 50 }
       end
 
+      def page_schema
+        { type: "integer", description: "1-based page number for pagination", minimum: 1 }
+      end
+
       def output_schema_for(name)
         case name
         when "search"
@@ -186,7 +277,11 @@ class Mcp::Toolbox
         when "account_list"
           object_schema(accounts: array_of_schema(account_schema))
         when "board_list"
-          object_schema(boards: array_of_schema(board_schema))
+          object_schema({
+            boards: array_of_schema(board_schema),
+            page: { type: "integer", description: "Current 1-based page number" },
+            next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
+          })
         when "board_show"
           object_schema({
             board: board_schema,
@@ -201,7 +296,11 @@ class Mcp::Toolbox
         when "column_update"
           object_schema(column: column_schema)
         when "card_list"
-          object_schema(cards: array_of_schema(card_schema))
+          object_schema({
+            cards: array_of_schema(card_schema),
+            page: { type: "integer", description: "Current 1-based page number" },
+            next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
+          })
         when "card_show"
           object_schema({
             card: card_schema,
@@ -213,8 +312,37 @@ class Mcp::Toolbox
             card: card_schema,
             metadata: card_metadata_schema
           })
+        when "card_assign"
+          object_schema({
+            card: card_schema,
+            assignee: user_summary_schema,
+            assigned: boolean_schema("Whether the user is assigned to the card after this call"),
+            metadata: card_metadata_schema
+          })
+        when "step_create", "step_update"
+          object_schema({
+            step: step_schema,
+            card: card_schema,
+            metadata: card_metadata_schema
+          })
+        when "user_list"
+          object_schema({
+            users: array_of_schema(account_user_schema),
+            page: { type: "integer", description: "Current 1-based page number" },
+            next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
+          })
+        when "tag_list"
+          object_schema({
+            tags: array_of_schema(tag_schema),
+            page: { type: "integer", description: "Current 1-based page number" },
+            next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
+          })
         when "comment_list"
-          object_schema(comments: array_of_schema(comment_schema))
+          object_schema({
+            comments: array_of_schema(comment_schema),
+            page: { type: "integer", description: "Current 1-based page number" },
+            next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
+          })
         when "comment_create"
           object_schema(comment: comment_schema)
         else
@@ -237,7 +365,7 @@ class Mcp::Toolbox
       end
 
       def nullable_schema(schema)
-        schema
+        schema.merge(type: Array(schema[:type]) | [ "null" ])
       end
 
       def system_columns_schema
@@ -250,11 +378,30 @@ class Mcp::Toolbox
           external_account_id: string_schema("External account id"),
           name: string_schema("Account name"),
           slug: string_schema("Account URL slug"),
-          user: object_schema({
-            id: string_schema("User id"),
-            name: string_schema("User name"),
-            role: string_schema("User role")
-          })
+          user: account_user_schema
+        })
+      end
+
+      def account_user_schema
+        object_schema({
+          id: string_schema("User id"),
+          name: string_schema("User name"),
+          role: string_schema("User role")
+        })
+      end
+
+      def user_summary_schema
+        object_schema({
+          id: string_schema("User id"),
+          name: string_schema("User name")
+        })
+      end
+
+      def tag_schema
+        object_schema({
+          id: string_schema("Tag id"),
+          title: string_schema("Tag title without leading #"),
+          hashtag: string_schema("Tag title with leading #")
         })
       end
 
@@ -290,6 +437,7 @@ class Mcp::Toolbox
           board: board_schema,
           column: nullable_schema(column_schema),
           tags: array_of_schema(string_schema("Tag title with leading #")),
+          assignees: array_of_schema(user_summary_schema),
           golden: boolean_schema("Whether the card is marked golden"),
           steps: array_of_schema(step_schema),
           created_at: timestamp_schema("Card creation timestamp"),
@@ -355,20 +503,25 @@ class Mcp::Toolbox
     @url_context = url_context
   end
 
+  def tool_definitions(include_ui: false)
+    self.class.tool_definitions(include_write: @access_token.write?, include_ui: include_ui)
+  end
+
   def call(name, arguments)
-    raise Error.new("Unknown tool", code: -32602) unless tool_name?(name)
+    raise Error.new("Unknown tool", code: -32602) unless name.is_a?(String) && tool_name?(name)
     raise Forbidden if write_tool?(name) && !@access_token.write?
     raise Error.new("Invalid arguments", code: -32602) unless arguments.is_a?(Hash)
 
+    @last_account_id = @access_token.account_id if @access_token.account_bound?
     result public_send(name, arguments)
   end
 
   def search(arguments)
-    query = required_argument(arguments, "query")
+    query = required_string_argument(arguments, "query")
     limit = limit_for(arguments)
 
-    cards = if account_identifier(arguments).present?
-      with_account(account_identifier(arguments)) { |account, user| search_cards(user, query, limit) }
+    cards = if (account_id = account_identifier(arguments)).present?
+      with_account(account_id) { |_account, user| search_cards(user, query, limit) }
     else
       each_account.flat_map { |account, user| with_current(account, user) { search_cards(user, query, limit) } }.first(limit)
     end
@@ -379,7 +532,7 @@ class Mcp::Toolbox
   end
 
   def fetch(arguments)
-    account, _user, card = find_card(arguments.merge("card_id" => required_argument(arguments, "id")))
+    account, _user, card = find_card(arguments.merge("card_id" => required_identifier_argument(arguments, "id")))
 
     {
       id: card.id,
@@ -406,15 +559,22 @@ class Mcp::Toolbox
 
   def board_list(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
+      boards, page, next_page = paginate_relation(
+        user.boards.ordered_by_recently_accessed.includes(:creator, :entropy),
+        arguments
+      )
+
       {
-        boards: user.boards.ordered_by_recently_accessed.includes(:creator).limit(limit_for(arguments)).map { |board| board_hash(board) }
+        boards: boards.map { |board| board_hash(board) },
+        page: page,
+        next_page: next_page
       }
     end
   end
 
   def board_show(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
-      board = user.boards.find(required_argument(arguments, "board_id"))
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
 
       {
         board: board_hash(board),
@@ -426,7 +586,7 @@ class Mcp::Toolbox
 
   def column_list(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
-      board = user.boards.find(required_argument(arguments, "board_id"))
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
 
       {
         columns: board.columns.sorted.map { |column| column_hash(column) },
@@ -437,8 +597,8 @@ class Mcp::Toolbox
 
   def column_update(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
-      board = user.boards.find(required_argument(arguments, "board_id"))
-      column = board.columns.find(required_argument(arguments, "column_id"))
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      column = board.columns.find(required_identifier_argument(arguments, "column_id"))
       attributes = column_update_attributes(arguments)
 
       column.update!(attributes)
@@ -451,12 +611,13 @@ class Mcp::Toolbox
 
   def card_list(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
-      cards = user.accessible_cards.published.preloaded.latest
-      cards = cards.where(board_id: arguments["board_id"]) if arguments["board_id"].present?
-      cards = cards.where(column_id: arguments["column_id"]) if arguments["column_id"].present?
+      cards = filtered_cards_relation(user, arguments)
+      rows, page, next_page = paginate_cards(cards, user, arguments)
 
       {
-        cards: cards.limit(limit_for(arguments)).map { |card| card_hash(account, card) }
+        cards: rows.map { |card| card_hash(account, card) },
+        page: page,
+        next_page: next_page
       }
     end
   end
@@ -473,15 +634,18 @@ class Mcp::Toolbox
 
   def card_create(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
-      board = user.boards.find(required_argument(arguments, "board_id"))
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
       attributes = {
-        title: required_argument(arguments, "title"),
-        description: arguments["description"],
+        title: required_string_argument(arguments, "title"),
+        description: optional_string_argument(arguments, "description"),
         creator: user,
         status: "published"
       }
 
-      attributes[:column] = board.columns.find(arguments["column_id"]) if arguments["column_id"].present?
+      if (column_id = optional_identifier_argument(arguments, "column_id")).present?
+        attributes[:column] = board.columns.find(column_id)
+      end
+
       card = nil
 
       Card.transaction do
@@ -498,11 +662,13 @@ class Mcp::Toolbox
 
   def card_update(arguments)
     with_found_card(arguments) do |account, _user, card|
-      attributes = arguments.slice("title", "description")
+      attributes = {}
+      attributes["title"] = optional_string_argument(arguments, "title") if arguments.key?("title")
+      attributes["description"] = optional_string_argument(arguments, "description") if arguments.key?("description")
 
       Card.transaction do
         card.update!(attributes) if attributes.present?
-        move_card_to_column_argument(card, arguments["column_id"]) if arguments.key?("column_id")
+        move_card_to_column_argument(card, optional_identifier_argument(arguments, "column_id")) if arguments.key?("column_id")
         apply_card_workflow(card, arguments)
       end
 
@@ -516,11 +682,12 @@ class Mcp::Toolbox
   def move_card(arguments)
     with_found_card(arguments) do |account, user, card|
       target = move_target(arguments)
+      column_id = optional_identifier_argument(arguments, "column_id")
 
-      if arguments["column_id"].blank? && (system_column_name = Board.system_column_name_for(target))
+      if column_id.blank? && (system_column_name = Board.system_column_name_for(target))
         move_card_to_system_column(card, system_column_name, user)
       else
-        column = move_target_column(card, arguments)
+        column = move_target_column(card, arguments, column_id)
         card.triage_into(column)
       end
 
@@ -531,17 +698,123 @@ class Mcp::Toolbox
     end
   end
 
+  def card_assign(arguments)
+    with_found_card(arguments) do |account, _user, card|
+      assignee = card.board.users.active.find(required_identifier_argument(arguments, "assignee_id"))
+
+      if arguments.key?("assigned") && !arguments["assigned"].nil?
+        desired = boolean_argument(arguments, "assigned")
+        card.toggle_assignment(assignee) if card.assigned_to?(assignee) != desired
+      else
+        card.toggle_assignment(assignee)
+      end
+
+      reloaded_card = Card.preloaded.find(card.id)
+
+      {
+        card: card_hash(account, reloaded_card),
+        assignee: user_summary_hash(assignee),
+        assigned: reloaded_card.assigned_to?(assignee),
+        metadata: card_metadata(account, reloaded_card)
+      }
+    end
+  end
+
+  def step_create(arguments)
+    with_found_card(arguments) do |account, _user, card|
+      content = required_string_argument(arguments, "content").strip
+      raise Error.new("content is required", code: -32602) if content.blank?
+
+      step = card.steps.create!(content: content)
+      reloaded_card = Card.preloaded.find(card.id)
+
+      {
+        step: step_hash(step),
+        card: card_hash(account, reloaded_card),
+        metadata: card_metadata(account, reloaded_card)
+      }
+    end
+  end
+
+  def step_update(arguments)
+    with_found_card(arguments) do |account, _user, card|
+      step = card.steps.find(required_identifier_argument(arguments, "step_id"))
+      attributes = {}
+
+      if arguments.key?("completed") && !arguments["completed"].nil?
+        attributes[:completed] = boolean_argument(arguments, "completed")
+      end
+
+      if arguments.key?("content") && !arguments["content"].nil?
+        content = optional_string_argument(arguments, "content").to_s.strip
+        raise Error.new("content cannot be blank", code: -32602) if content.blank?
+
+        attributes[:content] = content
+      end
+
+      raise Error.new("completed or content is required", code: -32602) if attributes.empty?
+
+      step.update!(attributes)
+      reloaded_card = Card.preloaded.find(card.id)
+
+      {
+        step: step_hash(step.reload),
+        card: card_hash(account, reloaded_card),
+        metadata: card_metadata(account, reloaded_card)
+      }
+    end
+  end
+
+  def user_list(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      relation = if (board_id = optional_identifier_argument(arguments, "board_id")).present?
+        user.boards.find(board_id).users.active.alphabetically
+      else
+        account.users.active.alphabetically
+      end
+
+      users, page, next_page = paginate_relation(relation, arguments)
+
+      {
+        users: users.map { |member| account_user_hash(member) },
+        page: page,
+        next_page: next_page
+      }
+    end
+  end
+
+  def tag_list(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      relation = if (board_id = optional_identifier_argument(arguments, "board_id")).present?
+        user.boards.find(board_id).tags.order(Arel.sql("lower(tags.title)"))
+      else
+        account.tags.order(Arel.sql("lower(tags.title)"))
+      end
+
+      tags, page, next_page = paginate_relation(relation, arguments)
+
+      {
+        tags: tags.map { |tag| tag_hash(tag) },
+        page: page,
+        next_page: next_page
+      }
+    end
+  end
+
   def comment_list(arguments)
     account, _user, card = find_card(arguments)
+    comments, page, next_page = paginate_relation(card.comments.chronologically.preloaded, arguments)
 
     {
-      comments: card.comments.chronologically.preloaded.limit(limit_for(arguments)).map { |comment| comment_hash(account, comment) }
+      comments: comments.map { |comment| comment_hash(account, comment) },
+      page: page,
+      next_page: next_page
     }
   end
 
   def comment_create(arguments)
     with_found_card(arguments) do |account, user, card|
-      comment = card.comments.create!(creator: user, body: required_argument(arguments, "body"))
+      comment = card.comments.create!(creator: user, body: required_string_argument(arguments, "body"))
 
       {
         comment: comment_hash(account, comment.reload)
@@ -551,19 +824,80 @@ class Mcp::Toolbox
 
   private
     def result(payload)
+      meta = {
+        "fizzy/capabilities" => { write: @access_token.write? }
+      }
+      meta["fizzy/context"] = { account_id: @last_account_id } if @last_account_id.present?
+
       {
         content: [ { type: "text", text: JSON.pretty_generate(payload) } ],
         structuredContent: payload,
-        isError: false
+        isError: false,
+        _meta: meta
       }
     end
 
     def tool_name?(name)
-      self.class.tool_definitions.any? { |tool| tool[:name] == name }
+      self.class.tool_definitions(include_write: true).any? { |tool| tool[:name] == name }
     end
 
     def write_tool?(name)
-      name.in?(WRITE_TOOLS)
+      self.class.write_tool_name?(name)
+    end
+
+    def filtered_cards_relation(user, arguments)
+      cards = user.accessible_cards.published.preloaded
+
+      if (board_id = optional_identifier_argument(arguments, "board_id")).present?
+        board = user.boards.find(board_id)
+        cards = cards.where(board_id: board.id)
+      end
+
+      if (column_id = optional_identifier_argument(arguments, "column_id")).present?
+        column_scope = board ? board.columns : user.accessible_columns
+        column = column_scope.find(column_id)
+        cards = cards.where(column_id: column.id)
+      end
+
+      if (indexed_by = optional_string_argument(arguments, "indexed_by")).present?
+        raise Error.new("indexed_by must be one of: #{CARD_INDEX_VALUES.join(', ')}", code: -32602) unless indexed_by.in?(CARD_INDEX_VALUES)
+
+        cards = cards.indexed_by(indexed_by)
+      end
+
+      if (tag = optional_string_argument(arguments, "tag")).present?
+        if normalized_tag = normalized_tag_title(tag)
+          cards = cards.joins(:tags).where(tags: { title: normalized_tag }).distinct
+        end
+      end
+
+      if (assignee_id = optional_identifier_argument(arguments, "assignee_id")).present?
+        cards = cards.assigned_to(assignee_id)
+      end
+
+      sorted_by = optional_string_argument(arguments, "sorted_by").presence || "latest"
+      raise Error.new("sorted_by must be one of: #{CARD_SORT_VALUES.join(', ')}", code: -32602) unless sorted_by.in?(CARD_SORT_VALUES)
+
+      cards.sorted_by(sorted_by)
+    end
+
+    def paginate_cards(cards, user, arguments)
+      if (query = optional_string_argument(arguments, "query")).present?
+        page = page_for(arguments)
+        limit = limit_for(arguments)
+        matching_ids = search_cards(user, query, 200).map { |_account, card| card.id }
+        scoped = matching_ids.any? ? cards.where(id: matching_ids) : cards.none
+        paginate_relation(scoped, arguments, page: page, limit: limit)
+      else
+        paginate_relation(cards, arguments)
+      end
+    end
+
+    def paginate_relation(relation, arguments, page: page_for(arguments), limit: limit_for(arguments))
+      offset = (page - 1) * limit
+      records = relation.offset(offset).limit(limit + 1).to_a
+      next_page = records.size > limit ? page + 1 : nil
+      [ records.first(limit), page, next_page ]
     end
 
     def search_cards(user, query, limit)
@@ -585,10 +919,10 @@ class Mcp::Toolbox
     end
 
     def with_found_card(arguments)
-      identifier = required_argument(arguments, "card_id")
+      identifier = required_identifier_argument(arguments, "card_id")
 
-      if account_identifier(arguments).present?
-        with_account(account_identifier(arguments)) do |account, user|
+      if (account_id = account_identifier(arguments)).present?
+        with_account(account_id) do |account, user|
           yield account, user, find_card_for_user(user, identifier)
         end
       else
@@ -610,7 +944,7 @@ class Mcp::Toolbox
 
     def find_card_for_user(user, identifier, raise_on_missing: true)
       relation = user.accessible_cards.published.preloaded
-      card = relation.find_by(id: identifier) || relation.find_by(number: identifier)
+      card = relation.find_by(id: identifier) || (relation.find_by(number: identifier.to_i) if card_number_identifier?(identifier))
       raise Error.new("Card not found", code: -32004) if raise_on_missing && card.blank?
       card
     end
@@ -631,6 +965,7 @@ class Mcp::Toolbox
     end
 
     def with_current(account, user, &)
+      @last_account_id = account.id
       Current.with(account: account, identity: @identity, user: user, &)
     end
 
@@ -659,29 +994,105 @@ class Mcp::Toolbox
     end
 
     def account_identifier(arguments)
-      arguments["account_id"] || arguments["account_slug"]
+      explicit = optional_identifier_argument(arguments, "account_id").presence ||
+        optional_identifier_argument(arguments, "account_slug").presence
+
+      if explicit.present?
+        explicit
+      elsif @access_token.account_bound?
+        @access_token.account_id
+      end
     end
 
-    def required_argument(arguments, key)
-      arguments[key].presence || raise(Error.new("#{key} is required", code: -32602))
+    def required_string_argument(arguments, key)
+      value = optional_string_argument(arguments, key)
+      value.presence || raise(Error.new("#{key} is required", code: -32602))
+    end
+
+    def optional_string_argument(arguments, key)
+      value = arguments[key]
+      return nil if value.nil?
+      raise Error.new("#{key} must be a string", code: -32602) unless value.is_a?(String)
+
+      value
+    end
+
+    def required_identifier_argument(arguments, key)
+      value = optional_identifier_argument(arguments, key)
+      value.presence || raise(Error.new("#{key} is required", code: -32602))
+    end
+
+    def optional_identifier_argument(arguments, key)
+      value = arguments[key]
+      return nil if value.nil?
+
+      case value
+      when String
+        value
+      when Integer
+        value.to_s
+      else
+        raise Error.new("#{key} must be a string", code: -32602)
+      end
+    end
+
+    def boolean_argument(arguments, key)
+      value = arguments[key]
+
+      case value
+      when true, "true"
+        true
+      when false, "false"
+        false
+      else
+        raise Error.new("#{key} must be a boolean", code: -32602)
+      end
     end
 
     def limit_for(arguments, default: 25, maximum: 50)
-      (arguments["limit"].presence || default).to_i.clamp(1, maximum)
+      raw = arguments["limit"]
+      return default if raw.nil? || raw == ""
+
+      integer_argument(raw, "limit").clamp(1, maximum)
+    end
+
+    def page_for(arguments)
+      raw = arguments["page"]
+      return 1 if raw.nil? || raw == ""
+
+      value = integer_argument(raw, "page")
+      raise Error.new("page must be at least 1", code: -32602) if value < 1
+
+      value
+    end
+
+    def integer_argument(value, key)
+      case value
+      when Integer
+        value
+      when String
+        raise Error.new("#{key} must be an integer", code: -32602) unless value.match?(/\A-?\d+\z/)
+
+        value.to_i
+      else
+        raise Error.new("#{key} must be an integer", code: -32602)
+      end
     end
 
     def apply_card_workflow(card, arguments)
-      apply_golden(card, arguments["golden"]) if arguments.key?("golden")
-      apply_tags(card, arguments["tag_titles"]) if arguments.key?("tag_titles")
-      apply_steps(card, arguments["steps"]) if arguments.key?("steps")
+      apply_golden(card, arguments) if arguments.key?("golden") && !arguments["golden"].nil?
+      apply_tags(card, arguments["tag_titles"]) if arguments.key?("tag_titles") && !arguments["tag_titles"].nil?
+      apply_steps(card, arguments["steps"]) if arguments.key?("steps") && !arguments["steps"].nil?
     end
 
     def column_update_attributes(arguments)
-      arguments.slice("name", "color").tap do |attributes|
-        raise Error.new("name or color is required", code: -32602) if attributes.empty?
+      attributes = {}
+      attributes["name"] = optional_string_argument(arguments, "name") if arguments.key?("name")
+      attributes["color"] = column_color_value(optional_string_argument(arguments, "color")) if arguments.key?("color")
 
-        attributes["color"] = column_color_value(attributes["color"]) if attributes.key?("color")
-      end
+      raise Error.new("name or color is required", code: -32602) if attributes.empty?
+
+      attributes
     end
 
     def column_color_value(value)
@@ -711,8 +1122,8 @@ class Mcp::Toolbox
       end
     end
 
-    def move_target_column(card, arguments)
-      return card.board.columns.find(arguments["column_id"]) if arguments["column_id"].present?
+    def move_target_column(card, arguments, column_id)
+      return card.board.columns.find(column_id) if column_id.present?
 
       case normalized_move_target(move_target(arguments))
       when "backlog"
@@ -728,19 +1139,19 @@ class Mcp::Toolbox
     end
 
     def move_target(arguments)
-      (arguments["target"].presence || arguments["destination"]).to_s.strip
+      (optional_string_argument(arguments, "target").presence || optional_string_argument(arguments, "destination")).to_s.strip
     end
 
     def normalized_move_target(target)
       target.to_s.strip.downcase
     end
 
-    def apply_golden(card, value)
-      ActiveModel::Type::Boolean.new.cast(value) ? card.gild : card.ungild
+    def apply_golden(card, arguments)
+      boolean_argument(arguments, "golden") ? card.gild : card.ungild
     end
 
     def apply_tags(card, titles)
-      array_argument(titles).filter_map { |title| normalized_tag_title(title) }.each do |title|
+      string_array_argument(titles, "tag_titles").filter_map { |title| normalized_tag_title(title) }.each do |title|
         tag = card.account.tags.find_or_create_by!(title: title)
         card.taggings.find_or_create_by!(tag: tag)
       end
@@ -749,7 +1160,7 @@ class Mcp::Toolbox
     def apply_steps(card, contents)
       existing_contents = card.steps.pluck(:content)
 
-      array_argument(contents).map { |content| content.to_s.strip }.reject(&:blank?).each do |content|
+      string_array_argument(contents, "steps").map { |content| content.strip }.reject(&:blank?).each do |content|
         next if existing_contents.include?(content)
 
         card.steps.create!(content: content)
@@ -757,8 +1168,10 @@ class Mcp::Toolbox
       end
     end
 
-    def array_argument(value)
-      value.is_a?(Array) ? value : Array(value)
+    def string_array_argument(value, key)
+      raise Error.new("#{key} must be an array of strings", code: -32602) unless value.is_a?(Array) && value.all? { |entry| entry.is_a?(String) }
+
+      value
     end
 
     def normalized_tag_title(title)
@@ -780,11 +1193,30 @@ class Mcp::Toolbox
         external_account_id: account.external_account_id.to_s,
         name: account.name,
         slug: account.slug,
-        user: {
-          id: user.id,
-          name: user.name,
-          role: user.role
-        }
+        user: account_user_hash(user)
+      }
+    end
+
+    def account_user_hash(user)
+      {
+        id: user.id,
+        name: user.name,
+        role: user.role
+      }
+    end
+
+    def user_summary_hash(user)
+      {
+        id: user.id,
+        name: user.name
+      }
+    end
+
+    def tag_hash(tag)
+      {
+        id: tag.id,
+        title: tag.title,
+        hashtag: tag.hashtag
       }
     end
 
@@ -820,6 +1252,7 @@ class Mcp::Toolbox
         board: board_hash(card.board),
         column: card.active_workflow_column && column_hash(card.active_workflow_column),
         tags: card.tags.alphabetically.map(&:hashtag),
+        assignees: card.assignees.active.alphabetically.map { |assignee| user_summary_hash(assignee) },
         golden: card.golden?,
         steps: step_hashes(card),
         created_at: card.created_at.utc.iso8601,
@@ -866,12 +1299,14 @@ class Mcp::Toolbox
     end
 
     def step_hashes(card)
-      card.steps.order(:created_at, :id).map do |step|
-        {
-          id: step.id,
-          content: step.content,
-          completed: step.completed?
-        }
-      end
+      card.steps.order(:created_at, :id).map { |step| step_hash(step) }
+    end
+
+    def step_hash(step)
+      {
+        id: step.id,
+        content: step.content,
+        completed: step.completed?
+      }
     end
 end

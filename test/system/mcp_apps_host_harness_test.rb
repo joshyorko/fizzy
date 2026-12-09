@@ -1,0 +1,351 @@
+require "application_system_test_case"
+require "net/http"
+require "socket"
+
+class McpAppsHostHarnessTest < ApplicationSystemTestCase
+  setup do
+    @write_token = fixture_access_token(:davids_api_token)
+    @read_token = identities(:david).access_tokens.create!(description: "David read-only", permission: "read").raw_token
+    @account_id = accounts(:"37s").external_account_id.to_s
+    @board = boards(:writebook)
+    @card = cards(:logo)
+  end
+
+  teardown do
+    stop_host_server
+  end
+
+  test "sandboxed mcp app completes handshake, sanitizes card html, completes step, moves card, and toggles fullscreen" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      @card.update!(
+        description: <<~HTML
+          <p>Check <a href="https://example.com/docs">docs</a> and <a href="javascript:alert(1)">bad link</a>.</p>
+          <script>window.__xssExecuted = true;</script>
+          <img src="x" onerror="window.__xssExecuted = true">
+        HTML
+      )
+      @step = @card.steps.create!(content: "Verify MCP App step toggle")
+    end
+
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      assert_text @board.name
+      assert_text @card.title
+      assert_button "Fullscreen"
+
+      # Filter cards and select our card
+      find("input[aria-label='Filter cards']").click.send_keys(@card.title)
+      assert_selector ".fizzy-card-item", count: 1
+      find(".fizzy-card-item", text: @card.title).click
+
+      assert_selector ".fizzy-detail__title", text: @card.title
+      assert_selector "a[href='https://example.com/docs'][rel='noopener noreferrer'][target='_blank']", text: "docs"
+      assert_no_selector ".fizzy-richtext script", visible: :all
+      assert_no_selector ".fizzy-richtext img", visible: :all
+      assert_no_selector ".fizzy-richtext a[href^='javascript:']", visible: :all
+      assert_nil page.evaluate_script("window.__xssExecuted")
+
+      # Complete checklist step via live /mcp tools/call through host bridge
+      checkbox = find("input[type='checkbox'][data-step-id='#{@step.id}']")
+      assert_not checkbox.checked?
+      checkbox.click
+
+      assert_text "Step completed"
+      assert find("input[type='checkbox'][data-step-id='#{@step.id}']").checked?
+
+      # Move card to Done via live /mcp tools/call through host bridge
+      select "Done", from: "fizzy-move-select"
+      click_button "Move"
+      assert_text "Moved ##{@card.number} to Done"
+
+      # Request fullscreen via supported host capability
+      click_button "Fullscreen"
+      assert_button "Exit fullscreen"
+    end
+
+    assert @step.reload.completed?
+    assert @card.reload.closed?
+
+    # Verify protocol lifecycle messages recorded by host
+    events = page.evaluate_script("window.__hostLog")
+    assert_includes events, "ui/initialize"
+    assert_includes events, "ui/notifications/initialized"
+    assert_includes events, "ui/notifications/size-changed"
+    assert_includes events, "tools/call:card_list"
+    assert_includes events, "tools/call:card_show"
+    assert_includes events, "tools/call:step_update"
+    assert_includes events, "tools/call:move_card"
+    assert_includes events, "ui/request-display-mode:fullscreen"
+
+    # Untrusted non-parent message is ignored (sibling spoof cannot overwrite card view)
+    page.execute_script(<<~JS)
+      const spoof = document.createElement("iframe");
+      spoof.sandbox = "allow-scripts";
+      spoof.srcdoc = `<script>
+        window.parent.frames[0].postMessage({
+          jsonrpc: "2.0",
+          method: "ui/notifications/tool-result",
+          params: { structuredContent: { card: { id: "spoof", number: 999, title: "SPOOFED CARD", status: "Done" } } }
+        }, "*");
+      <\\/script>`;
+      document.body.appendChild(spoof);
+    JS
+
+    within_frame("mcp-app-frame") do
+      assert_no_text "SPOOFED CARD"
+      assert_text @card.title
+    end
+  end
+
+  test "read-only token renders read-only ux and hides fullscreen when host only supports inline" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      @step = @card.steps.create!(content: "Read only checklist item")
+    end
+
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: @card.id)
+
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-detail__title", text: @card.title
+      assert_text "Read-only"
+      assert_text "Write scope required"
+      assert_no_button "Fullscreen"
+      assert find("select[aria-label='Move card to column']").disabled?
+      assert find("button", text: "Move").disabled?
+      assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
+    end
+  end
+
+  private
+    def boot_host_harness(token:, available_display_modes:)
+      rails_server = Capybara.current_session.server
+      rails_server.boot
+      start_host_server(rails_host: rails_server.host, rails_port: rails_server.port, token: token, available_display_modes: available_display_modes)
+
+      visit "http://127.0.0.1:#{@host_port}/host"
+      wait_until_host_ready
+    end
+
+    def start_host_server(rails_host:, rails_port:, token:, available_display_modes:)
+      stop_host_server
+      @host_tcp = TCPServer.new("127.0.0.1", 0)
+      @host_port = @host_tcp.addr[1]
+      host_html = build_host_html(available_display_modes: available_display_modes)
+
+      @host_thread = Thread.new do
+        loop do
+          socket = @host_tcp.accept
+          Thread.new(socket) do |client|
+            handle_host_connection(client, host_html: host_html, rails_host: rails_host, rails_port: rails_port, token: token)
+          end
+        end
+      rescue IOError, Errno::EBADF
+        # Server shut down
+      end
+    end
+
+    def stop_host_server
+      @host_tcp&.close
+      @host_thread&.join(1)
+      @host_tcp = nil
+      @host_thread = nil
+    end
+
+    def handle_host_connection(client, host_html:, rails_host:, rails_port:, token:)
+      request_line = client.gets
+      return unless request_line
+
+      method, path, = request_line.split(" ")
+      headers = {}
+      while (line = client.gets) && line != "\r\n"
+        key, value = line.split(":", 2)
+        headers[key.downcase] = value.to_s.strip if key
+      end
+      body = headers["content-length"] ? client.read(headers["content-length"].to_i) : ""
+
+      if method == "GET" && path == "/host"
+        write_http_response(client, 200, "text/html; charset=utf-8", host_html)
+      elsif method == "POST" && path == "/host-mcp"
+        payload = JSON.parse(body)
+        mcp_response = proxy_to_mcp(rails_host: rails_host, rails_port: rails_port, token: token, method: payload["method"], params: payload["params"] || {})
+        write_http_response(client, mcp_response.code.to_i, "application/json", mcp_response.body)
+      else
+        write_http_response(client, 404, "text/plain", "Not Found")
+      end
+    ensure
+      client.close unless client.closed?
+    end
+
+    def proxy_to_mcp(rails_host:, rails_port:, token:, method:, params:)
+      uri = URI("http://#{rails_host}:#{rails_port}/mcp")
+      request = Net::HTTP::Post.new(uri)
+      request["Content-Type"] = "application/json"
+      request["Accept"] = "application/json, text/event-stream"
+      request["Authorization"] = "Bearer #{token}"
+      request["MCP-Protocol-Version"] = Mcp::Server::PROTOCOL_VERSION
+      request["Mcp-Method"] = method
+      request["Mcp-Name"] = params["name"] if method == "tools/call" && params["name"]
+      request["Mcp-Name"] = params["uri"] if method == "resources/read" && params["uri"]
+
+      request.body = {
+        jsonrpc: "2.0",
+        id: rand(1..100_000),
+        method: method,
+        params: params.merge(
+          "_meta" => {
+            "io.modelcontextprotocol/protocolVersion" => Mcp::Server::PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities" => {
+              "extensions" => {
+                Mcp::Apps::EXTENSION_ID => { "mimeTypes" => [ Mcp::Apps::MIME_TYPE ] }
+              }
+            }
+          }
+        )
+      }.to_json
+
+      Net::HTTP.start(uri.host, uri.port) { |http| http.request(request) }
+    end
+
+    def write_http_response(client, status, content_type, body)
+      bytes = body.to_s.b
+      client.write "HTTP/1.1 #{status} OK\r\n"
+      client.write "Content-Type: #{content_type}\r\n"
+      client.write "Content-Length: #{bytes.bytesize}\r\n"
+      client.write "Connection: close\r\n\r\n"
+      client.write bytes
+    end
+
+    def build_host_html(available_display_modes:)
+      <<~HTML
+        <!DOCTYPE html>
+        <html lang="en">
+        <head><meta charset="utf-8"><title>MCP Apps Test Host</title></head>
+        <body>
+          <iframe id="mcp-app-frame" name="mcp-app-frame" sandbox="allow-scripts" style="width:760px;height:640px;"></iframe>
+          <script>
+            const availableDisplayModes = #{available_display_modes.to_json};
+            window.__hostLog = [];
+            window.__hostDisplayMode = "inline";
+            const iframe = document.getElementById("mcp-app-frame");
+            window.__appFrame = iframe;
+
+            async function callMcp(method, params) {
+              const res = await fetch("/host-mcp", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ method, params })
+              });
+              return res.json();
+            }
+            window.__callMcp = callMcp;
+
+            window.addEventListener("message", async (event) => {
+              if (event.source !== iframe.contentWindow) return;
+              const msg = event.data;
+              if (!msg || msg.jsonrpc !== "2.0") return;
+
+              if (msg.method === "ui/initialize") {
+                window.__hostLog.push("ui/initialize");
+                iframe.contentWindow.postMessage({
+                  jsonrpc: "2.0",
+                  id: msg.id,
+                  result: {
+                    protocolVersion: "2026-01-26",
+                    hostInfo: { name: "fizzy-test-host", version: "1.0.0" },
+                    hostCapabilities: {},
+                    hostContext: {
+                      theme: "light",
+                      displayMode: window.__hostDisplayMode,
+                      availableDisplayModes
+                    }
+                  }
+                }, "*");
+              } else if (msg.method === "ui/notifications/initialized") {
+                window.__hostLog.push("ui/notifications/initialized");
+              } else if (msg.method === "ui/notifications/size-changed") {
+                window.__hostLog.push("ui/notifications/size-changed");
+              } else if (msg.method === "ui/request-display-mode") {
+                const requested = msg.params && msg.params.mode;
+                window.__hostLog.push("ui/request-display-mode:" + requested);
+                if (availableDisplayModes.includes(requested)) {
+                  window.__hostDisplayMode = requested;
+                }
+                iframe.contentWindow.postMessage({
+                  jsonrpc: "2.0",
+                  id: msg.id,
+                  result: { mode: window.__hostDisplayMode }
+                }, "*");
+              } else if (msg.method === "tools/call") {
+                window.__hostLog.push("tools/call:" + msg.params.name);
+                const rpc = await callMcp("tools/call", msg.params);
+                if (rpc.error) {
+                  iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, error: rpc.error }, "*");
+                } else {
+                  iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, result: rpc.result }, "*");
+                }
+              }
+            });
+
+            callMcp("resources/read", { uri: "ui://fizzy/board-app" }).then((rpc) => {
+              iframe.srcdoc = rpc.result.contents[0].text;
+            });
+          </script>
+        </body>
+        </html>
+      HTML
+    end
+
+    def push_board_show_to_host(board_id:)
+      page.execute_script(<<~JS, @account_id, board_id)
+        const [ accountId, boardId ] = arguments;
+        window.__callMcp("tools/call", {
+          name: "board_show",
+          arguments: { account_id: accountId, board_id: boardId }
+        }).then((rpc) => {
+          window.__appFrame.contentWindow.postMessage({
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-input",
+            params: { arguments: { account_id: accountId, board_id: boardId } }
+          }, "*");
+          window.__appFrame.contentWindow.postMessage({
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-result",
+            params: rpc.result
+          }, "*");
+        });
+      JS
+    end
+
+    def push_card_show_to_host(card_id:)
+      page.execute_script(<<~JS, @account_id, card_id)
+        const [ accountId, cardId ] = arguments;
+        window.__callMcp("tools/call", {
+          name: "card_show",
+          arguments: { account_id: accountId, card_id: cardId }
+        }).then((rpc) => {
+          window.__appFrame.contentWindow.postMessage({
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-input",
+            params: { arguments: { account_id: accountId, card_id: cardId } }
+          }, "*");
+          window.__appFrame.contentWindow.postMessage({
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-result",
+            params: rpc.result
+          }, "*");
+        });
+      JS
+    end
+
+    def wait_until_host_ready
+      Timeout.timeout(10) do
+        loop do
+          break if page.evaluate_script("window.__hostLog && window.__hostLog.includes('ui/notifications/initialized')")
+
+          sleep 0.05
+        end
+      end
+    end
+end
