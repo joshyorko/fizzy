@@ -719,6 +719,297 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ cards(:logo).id ], @response.parsed_body.dig("result", "structuredContent", "results").pluck("id")
   end
 
+  test "card output schema marks column nullable to match nil column in system lanes" do
+    untenanted do
+      post mcp_path, params: json_rpc("tools/list").to_json, headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    card_show = @response.parsed_body.dig("result", "tools").find { |tool| tool["name"] == "card_show" }
+    column_schema = card_show.dig("outputSchema", "properties", "card", "properties", "column")
+    assert_equal [ "object", "null" ], column_schema["type"]
+  end
+
+  test "tool calls reject malformed argument types with invalid params" do
+    invalid_calls = [
+      tool_call("card_list", account_id: [ @account_id ]),
+      tool_call("card_list", account_id: @account_id, limit: "not-a-number"),
+      tool_call("card_list", account_id: @account_id, board_id: [ boards(:writebook).id ]),
+      tool_call("card_create", account_id: @account_id, board_id: boards(:writebook).id, title: 123),
+      tool_call("card_create", account_id: @account_id, board_id: boards(:writebook).id, title: "Valid", tag_titles: "not-an-array"),
+      tool_call("card_create", account_id: @account_id, board_id: boards(:writebook).id, title: "Valid", steps: [ 123 ]),
+      tool_call("card_create", account_id: @account_id, board_id: boards(:writebook).id, title: "Valid", golden: "maybe"),
+      tool_call("card_update", account_id: @account_id, card_id: cards(:logo).id, title: ""),
+      tool_call("column_update", account_id: @account_id, board_id: boards(:writebook).id, column_id: columns(:writebook_in_progress).id, name: "")
+    ]
+
+    invalid_calls.each do |payload|
+      untenanted do
+        post mcp_path, params: payload.to_json, headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      assert_equal(-32602, @response.parsed_body.dig("error", "code"), "Expected -32602 for #{payload.dig(:params, :name)} #{payload.dig(:params, :arguments)}")
+    end
+  end
+
+  test "trailing slash mcp endpoint and audience canonicalize cleanly" do
+    client = Oauth::Client.create!(
+      name: "SlashClient",
+      redirect_uris: [ "https://chat.openai.com/aip/plugin/oauth/callback" ],
+      scopes: %w[ read write ]
+    )
+    trailing_slash_token = identities(:david).access_tokens.create!(
+      description: "Trailing slash audience",
+      permission: "read",
+      oauth_client: client,
+      audience: "#{mcp_url(script_name: nil)}/",
+      account: accounts(:'37s')
+    ).raw_token
+
+    untenanted do
+      get "/.well-known/oauth-protected-resource/mcp/"
+    end
+    assert_response :success
+    assert_equal mcp_url(script_name: nil), @response.parsed_body["resource"]
+
+    untenanted do
+      post "/mcp/", params: tool_call("account_list").to_json, headers: json_headers(trailing_slash_token)
+    end
+    assert_response :success
+    assert_equal [ accounts(:'37s').id ], @response.parsed_body.dig("result", "structuredContent", "accounts").pluck("id")
+  end
+
+  test "account bound oauth token cannot read resources or mutate cards in another account" do
+    second_user = accounts(:initech).users.create!(name: "David", identity: identities(:david), role: "member", verified_at: Time.current)
+    Access.find_or_create_by!(account: accounts(:initech), user: second_user, board: boards(:miltons_wish_list))
+
+    client = Oauth::Client.create!(
+      name: "ScopedApp",
+      redirect_uris: [ "https://chat.openai.com/aip/plugin/oauth/callback" ],
+      scopes: %w[ read write ]
+    )
+    bound_token = identities(:david).access_tokens.create!(
+      description: "Bound to 37s",
+      permission: "write",
+      oauth_client: client,
+      audience: mcp_url(script_name: nil),
+      account: accounts(:'37s')
+    ).raw_token
+
+    [
+      "fizzy://accounts/#{accounts(:initech).id}/overview",
+      "fizzy://accounts/#{accounts(:initech).id}/boards/#{boards(:miltons_wish_list).id}",
+      "fizzy://accounts/#{accounts(:initech).id}/cards/#{cards(:radio).id}"
+    ].each do |uri|
+      untenanted do
+        post mcp_path, params: json_rpc("resources/read", params: { uri: uri }).to_json, headers: json_headers(bound_token)
+      end
+
+      assert_response :success
+      assert_equal(-32004, @response.parsed_body.dig("error", "code"), "Expected -32004 for #{uri}")
+    end
+
+    [
+      tool_call("board_list", account_id: accounts(:initech).external_account_id.to_s),
+      tool_call("card_show", card_id: cards(:radio).id),
+      tool_call("card_update", card_id: cards(:radio).id, title: "Cross-account tamper"),
+      tool_call("move_card", card_id: cards(:radio).id, target: "done")
+    ].each do |payload|
+      untenanted do
+        post mcp_path, params: payload.to_json, headers: json_headers(bound_token)
+      end
+
+      assert_response :success
+      assert_equal(-32004, @response.parsed_body.dig("error", "code"))
+    end
+
+    assert_equal "I want to play my radio at a reasonable volume", cards(:radio).reload.title
+    assert_not cards(:radio).closed?
+  end
+
+  test "read only env flag filters write tools from discovery and blocks execution" do
+    with_env "FIZZY_MCP_READ_ONLY", "true" do
+      untenanted do
+        post mcp_path, params: json_rpc("tools/list").to_json, headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      tools = @response.parsed_body.dig("result", "tools")
+      assert tools.all? { |tool| tool.dig("annotations", "readOnlyHint") == true }
+      assert_not_includes tools.pluck("name"), "card_create"
+
+      untenanted do
+        post mcp_path,
+          params: tool_call("card_create", account_id: @account_id, board_id: boards(:writebook).id, title: "Blocked").to_json,
+          headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      assert_equal(-32602, @response.parsed_body.dig("error", "code"))
+    end
+  end
+
+  test "write token can create and update checklist steps and read token cannot" do
+    card = cards(:logo)
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("step_create", account_id: @account_id, card_id: card.id, content: "Draft release notes").to_json,
+        headers: json_headers(@read_token)
+    end
+    assert_insufficient_scope_tool_result
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("step_create", account_id: @account_id, card_id: card.id, content: "Draft release notes").to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    step = @response.parsed_body.dig("result", "structuredContent", "step")
+    assert_equal "Draft release notes", step["content"]
+    assert_equal false, step["completed"]
+    assert_includes @response.parsed_body.dig("result", "structuredContent", "card", "steps").pluck("id"), step["id"]
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("step_update", account_id: @account_id, card_id: card.id, step_id: step["id"], completed: true, content: "Publish release notes").to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    updated = @response.parsed_body.dig("result", "structuredContent", "step")
+    assert_equal "Publish release notes", updated["content"]
+    assert_equal true, updated["completed"]
+    assert card.steps.find(step["id"]).completed?
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("step_update", account_id: @account_id, card_id: card.id, step_id: step["id"]).to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    assert_equal(-32602, @response.parsed_body.dig("error", "code"))
+  end
+
+  test "user list and idempotent card assign respect board access and scopes" do
+    card = cards(:text)
+    assignee = users(:kevin)
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("user_list", account_id: @account_id, board_id: boards(:writebook).id).to_json,
+        headers: json_headers(@read_token)
+    end
+    assert_response :success
+    assert_equal(-32004, @response.parsed_body.dig("error", "code"))
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("user_list", account_id: @account_id, board_id: boards(:writebook).id).to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    user_ids = @response.parsed_body.dig("result", "structuredContent", "users").pluck("id")
+    assert_includes user_ids, users(:david).id
+    assert_includes user_ids, assignee.id
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("card_assign", account_id: @account_id, card_id: card.id, user_id: assignee.id).to_json,
+        headers: json_headers(@read_token)
+    end
+    assert_insufficient_scope_tool_result
+
+    # Assigning twice is idempotent (does not toggle off on retry)
+    2.times do
+      untenanted do
+        post mcp_path,
+          params: tool_call("card_assign", account_id: @account_id, card_id: card.id, user_id: assignee.id, assigned: true).to_json,
+          headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      payload = @response.parsed_body.dig("result", "structuredContent")
+      assert_equal true, payload["assigned"]
+      assert_includes payload["assignees"].pluck("id"), assignee.id
+      assert_includes payload.dig("card", "assignees").pluck("id"), assignee.id
+      assert card.reload.assigned_to?(assignee)
+    end
+
+    # Unassigning twice is also idempotent
+    2.times do
+      untenanted do
+        post mcp_path,
+          params: tool_call("card_assign", account_id: @account_id, card_id: card.id, user_id: assignee.id, assigned: false).to_json,
+          headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      payload = @response.parsed_body.dig("result", "structuredContent")
+      assert_equal false, payload["assigned"]
+      assert_not_includes payload["assignees"].pluck("id"), assignee.id
+      assert_not card.reload.assigned_to?(assignee)
+    end
+
+    # Default user_id self-assigns authenticated user (david)
+    untenanted do
+      post mcp_path,
+        params: tool_call("card_assign", account_id: @account_id, card_id: card.id).to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    assert card.reload.assigned_to?(users(:david))
+
+    # User from another account cannot be assigned
+    untenanted do
+      post mcp_path,
+        params: tool_call("card_assign", account_id: @account_id, card_id: card.id, user_id: users(:mike).id).to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    assert_equal(-32004, @response.parsed_body.dig("error", "code"))
+  end
+
+  test "list tools support opaque cursor pagination and reject invalid cursors" do
+    untenanted do
+      post mcp_path,
+        params: tool_call("card_list", account_id: @account_id, board_id: boards(:writebook).id, limit: 2).to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    page_1 = @response.parsed_body.dig("result", "structuredContent")
+    assert_equal 2, page_1["cards"].size
+    assert_equal true, page_1["has_more"]
+    assert_predicate page_1["next_cursor"], :present?
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("card_list", account_id: @account_id, board_id: boards(:writebook).id, limit: 2, cursor: page_1["next_cursor"]).to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    page_2 = @response.parsed_body.dig("result", "structuredContent")
+    assert page_2["cards"].any?
+    assert_empty(page_1["cards"].pluck("id") & page_2["cards"].pluck("id"))
+
+    untenanted do
+      post mcp_path,
+        params: tool_call("card_list", account_id: @account_id, board_id: boards(:writebook).id, cursor: "not-valid-base64!!!").to_json,
+        headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    assert_equal(-32602, @response.parsed_body.dig("error", "code"))
+  end
+
   private
     def json_headers(token = nil)
       { "CONTENT_TYPE" => "application/json", "ACCEPT" => "application/json" }.tap do |headers|
