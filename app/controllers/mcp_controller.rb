@@ -17,7 +17,8 @@ class McpController < ApplicationController
       protocolVersion: Mcp::Server::PROTOCOL_VERSION,
       capabilities: {
         tools: { listChanged: false },
-        resources: { listChanged: false }
+        resources: { listChanged: false },
+        extensions: Mcp::Apps.capability
       },
       endpoint: mcp_url(script_name: nil),
       authorization_server: oauth_authorization_server_url(script_name: nil),
@@ -81,7 +82,7 @@ class McpController < ApplicationController
     end
 
     def usable_for_mcp?(access_token)
-      access_token.personal? || !access_token.audienced? || access_token.audience == mcp_resource_url
+      access_token.personal? || !access_token.audienced? || access_token.audience.to_s.delete_suffix("/") == mcp_resource_url
     end
 
     def bearer_challenge(error: nil, error_description: nil, scope: nil)

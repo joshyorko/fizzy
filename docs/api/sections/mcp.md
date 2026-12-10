@@ -35,23 +35,56 @@ Modern discovery and tool catalogs have a 60-second private cache hint. Resource
 
 Fizzy implements the protocol directly in Rails, without an MCP SDK dependency. The latest official [Ruby SDK release, v1.7.0](https://github.com/modelcontextprotocol/ruby-sdk/releases/tag/v1.7.0), adds client OAuth completion and bounds for retained initialization and subscription data; Fizzy has no equivalent retained transport state to migrate. It exposes synchronous tools and resources. It does not advertise Tasks, subscriptions, sampling, roots, or elicitation, so no MRTR or background-task state is introduced by this upgrade.
 
-OAuth retains PKCE, resource audience checks, revocation, and existing ChatGPT, native-app, and loopback callbacks. Authorization responses include the issuer `iss` parameter. Dynamic client registration remains available for existing clients. The specification deprecates it in favor of Client ID Metadata Documents; Fizzy does not yet fetch those documents or advertise support for them.
+OAuth retains PKCE, resource audience checks (with `/mcp` and `/mcp/` canonicalization), revocation, and existing ChatGPT, native-app, and loopback callbacks. Authorization responses include the issuer `iss` parameter. Dynamic client registration remains available for existing clients, and Client ID Metadata Documents (CIMD) are conditionally advertised (`client_id_metadata_document_supported`) and resolved through upstream Fizzy's `Oauth::ClientMetadata` when `OAUTH_CIMD_ENABLED=true`.
+
+See [`docs/mcp/upstream_comparison.md`](../../mcp/upstream_comparison.md) for the verified comparison against 37signals' hosted MCP server, upstream CLI MCP, and local packaging.
 
 Protocol reference checked on 2026-10-12 against [specification commit 1f520964](https://github.com/modelcontextprotocol/modelcontextprotocol/tree/1f520964b295d58494d944f2aea8a5ab51c79f77): [transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http), [discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover), [caching](https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching), and [changes and deprecations](https://modelcontextprotocol.io/specification/2026-07-28/changelog).
 
 ## Scopes
 
-Read tools require the `read` scope. Mutating tools require `read write`.
+Read tools require the `read` scope. Mutating tools require `read write`. Set `FIZZY_MCP_READ_ONLY=true` to omit all write tools from discovery and block write execution regardless of token scope, or `FIZZY_MCP_DISABLED_TOOLS` to hide specific tools by name.
 
 Mutating MCP tools currently include:
 
 - `column_update`
 - `card_create`
 - `card_update`
+- `card_assign` (idempotent assign/unassign via `assigned: true|false`)
 - `move_card`
+- `step_create`
+- `step_update`
 - `comment_create`
 
+List tools (`board_list`, `card_list`, `comment_list`, `user_list`) support opaque `cursor` pagination and return `next_cursor` (`string | null`) and `has_more` (`boolean`).
+
 If a client can list cards but cannot create or update them, re-authorize it with `read write` or use a personal access token with `Read + Write` permission.
+
+## MCP Apps Interactive UI (`SEP-1865`)
+
+Fizzy implements the optional MCP Apps extension (`io.modelcontextprotocol/ui`, `text/html;profile=mcp-app`) directly inside Rails with no separate UI server:
+
+- **Capability negotiation**:
+  - `GET /.well-known/mcp.json` and `2026-07-28` `server/discover` advertise `capabilities.extensions["io.modelcontextprotocol/ui"]`.
+  - `2026-07-28` `tools/list` and `resources/list` include `_meta.ui` and `ui://` resources only when `params._meta["io.modelcontextprotocol/clientCapabilities"]` advertises `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app`.
+  - Legacy stateless `2025-11-25` and `2025-06-18` `initialize` negotiates `extensions["io.modelcontextprotocol/ui"]` when requested by the client, and `tools/list` emits both `_meta.ui.resourceUri` and the compatibility alias `_meta["ui/resourceUri"]`.
+- **UI Resource**: `ui://fizzy/board-view.html` (linked from `board_view` and `card_show`), served with restrictive sandbox CSP (`connectDomains: []`, `resourceDomains: []`, `frameDomains: []`, `baseUriDomains: []`, `prefersBorder: true`).
+- **Behavior & Safety**:
+  - Renders bounded board lanes (`Maybe?`, active workflow columns with colors, `Not Now`, `Done`) and card details using safe DOM `textContent` only (no raw HTML injection, no direct network calls, no credentials in iframe).
+  - Supports dark/light host theming (`hostContext.theme` and `hostContext.styles.variables`), fullscreen mode (`ui/request-display-mode`), external links via `ui/open-link`, and a readable plain-text fallback in `content[0].text`.
+  - Explicit user-triggered **Move card** calls the existing `move_card` tool through the host JSON-RPC bridge (`tools/call`), preserving server-side scope/account/board authorization and refreshing truthfully on success or displaying the exact server/host error on failure.
+
+### Local Smoke Testing (MCP Inspector / `ext-apps` `basic-host`)
+
+1. Start local Rails (`bin/dev`) and create a Personal Access Token (Read + Write or Read Only) in Fizzy.
+2. **Protocol & schema smoke via curl**:
+   - `GET http://app.fizzy.localhost:3006/.well-known/mcp.json` -> confirms `io.modelcontextprotocol/ui`.
+   - `POST /mcp` with `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method: tools/call`, `Mcp-Name: board_view` -> confirms bounded lanes and text fallback.
+   - `POST /mcp` with `Mcp-Method: resources/read`, `Mcp-Name: ui://fizzy/board-view.html` -> confirms `mimeType: "text/html;profile=mcp-app"` and empty CSP allowlists.
+3. **Interactive iframe smoke via `modelcontextprotocol/ext-apps` `basic-host`** (or MCP Inspector):
+   - Follow [`modelcontextprotocol/ext-apps` `docs/testing-mcp-apps.md`](https://github.com/modelcontextprotocol/ext-apps/blob/main/docs/testing-mcp-apps.md) with an authenticated local tunnel or bearer header proxy pointing at `http://app.fizzy.localhost:3006/mcp`.
+   - Call `board_view` with a valid `account_id` and `board_id`, verify lanes (`Maybe?`, workflow columns, `Not Now`, `Done`), toggle dark/light theme and fullscreen, click a card, test **Move card** with a Read+Write token (verifies move + truthful refresh) and with a Read-Only token (verifies read-only indicator / `Insufficient scope` error handling).
+   - *Note*: Live testing against production ChatGPT and Claude web hosts requires deploying this branch first and is not claimed from local unit/integration test runs alone.
 
 ## Rich Text HTML
 

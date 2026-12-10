@@ -50,20 +50,24 @@ class Mcp::Server
         protocol_version = message.dig("params", "protocolVersion")
 
         if self.class.supports_protocol_version?(protocol_version)
-          response(message["id"], initialize_result(protocol_version))
+          response(message["id"], initialize_result(protocol_version, client_capabilities: message.dig("params", "capabilities")))
         else
           error(message["id"], -32602, "Unsupported protocol version")
         end
       when "ping"
         response(message["id"], {})
       when "tools/list"
-        response(message["id"], list_result({ tools: Mcp::Toolbox.tool_definitions.sort_by { |tool| tool[:name] } }))
+        include_ui = include_ui_for?(message)
+        response(message["id"], list_result({ tools: Mcp::Toolbox.tool_definitions(include_ui: include_ui).sort_by { |tool| tool[:name] } }))
       when "tools/call"
         response(message["id"], toolbox.call(message.dig("params", "name"), message.dig("params", "arguments") || {}))
       when "resources/list"
-        response(message["id"], list_result({ resources: resources.list.sort_by { |resource| resource[:uri] } }, ttl: 0))
+        include_ui = include_ui_for?(message)
+        response(message["id"], list_result({ resources: resources.list(include_ui: include_ui).sort_by { |resource| resource[:uri] } }, ttl: 0))
       when "resources/read"
-        response(message["id"], list_result(resources.read(message.dig("params", "uri")), ttl: 0))
+        uri = message.dig("params", "uri")
+        ttl = Mcp::Apps.ui_uri?(uri) ? 60_000 : 0
+        response(message["id"], list_result(resources.read(uri), ttl: ttl))
       else
         error(message["id"], -32601, "Method not found")
       end
@@ -78,19 +82,36 @@ class Mcp::Server
       error(message["id"], -32602, exception.record.errors.full_messages.to_sentence)
     end
 
-    def initialize_result(protocol_version)
+    def initialize_result(protocol_version, client_capabilities: nil)
+      capabilities = {
+        tools: { listChanged: false },
+        resources: { listChanged: false }
+      }
+      capabilities[:extensions] = Mcp::Apps.capability if Mcp::Apps.client_supports_ui?(client_capabilities)
+
       {
         protocolVersion: negotiated_protocol_version(protocol_version),
-        capabilities: {
-          tools: { listChanged: false },
-          resources: { listChanged: false }
-        },
+        capabilities: capabilities,
         serverInfo: { name: "fizzy", title: "Fizzy", version: "1.0.0" }
       }
     end
 
     def discovery_result
-      list_result({ supportedVersions: SUPPORTED_PROTOCOL_VERSIONS, capabilities: initialize_result(PROTOCOL_VERSION)[:capabilities] })
+      capabilities = {
+        tools: { listChanged: false },
+        resources: { listChanged: false },
+        extensions: Mcp::Apps.capability
+      }
+
+      list_result({ supportedVersions: SUPPORTED_PROTOCOL_VERSIONS, capabilities: capabilities })
+    end
+
+    def include_ui_for?(message)
+      if modern_protocol?
+        Mcp::Apps.client_supports_ui?(message.dig("params", "_meta", "io.modelcontextprotocol/clientCapabilities"))
+      else
+        true
+      end
     end
 
     def list_result(payload, ttl: 60_000)
