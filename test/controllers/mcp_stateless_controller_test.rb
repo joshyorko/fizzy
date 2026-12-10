@@ -171,9 +171,15 @@ class McpStatelessControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "modern missing resources use invalid params" do
-    post_request "resources/read", uri: "fizzy://missing"
-    assert_response :success
-    assert_equal(-32602, response.parsed_body.dig("error", "code"))
+    [
+      "fizzy://missing",
+      "fizzy://accounts/#{accounts(:'37s').id}/boards/nonexistent-board-id",
+      "fizzy://accounts/#{accounts(:'37s').id}/cards/nonexistent-card-id"
+    ].each do |uri|
+      post_request "resources/read", uri: uri
+      assert_response :success
+      assert_equal(-32602, response.parsed_body.dig("error", "code"), "Expected -32602 for #{uri}")
+    end
   end
 
   test "untrusted browser origins are rejected" do

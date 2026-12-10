@@ -1,0 +1,18 @@
+{
+  "client_id": "https://executor.sh/oauth/client-metadata.json",
+  "client_name": "Executor",
+  "client_uri": "https://executor.sh",
+  "logo_uri": "https://executor.sh/favicon.png",
+  "redirect_uris": [
+    "https://executor.sh/api/oauth/callback"
+  ],
+  "grant_types": [
+    "authorization_code",
+    "refresh_token"
+  ],
+  "response_types": [
+    "code"
+  ],
+  "token_endpoint_auth_method": "none",
+  "application_type": "web"
+}

@@ -21,8 +21,9 @@ class Mcp::Toolbox
 
   class << self
     def tool_definitions(include_write: true, include_ui: false)
+      allow_writes = include_write && !read_only_mode?
       all_tool_definitions(include_ui: include_ui).reject do |tool|
-        tool_disabled?(tool[:name]) || (!include_write && write_tool_name?(tool[:name]))
+        tool_disabled?(tool[:name]) || (!allow_writes && write_tool_name?(tool[:name]))
       end
     end
 
@@ -178,6 +179,10 @@ class Mcp::Toolbox
             body: rich_text_schema("Comment body")
           }, required: [ "card_id", "body" ], include_ui: include_ui)
         ]
+      end
+
+      def read_only_mode?
+        ActiveModel::Type::Boolean.new.cast(ENV["FIZZY_MCP_READ_ONLY"]) == true
       end
 
       def disabled_tool_names
@@ -972,7 +977,11 @@ class Mcp::Toolbox
     def find_account(identifier)
       raw_identifier = identifier.to_s.delete_prefix("/")
       scope = accessible_accounts
-      scope.find_by(id: raw_identifier) || scope.find_by(external_account_id: raw_identifier)
+      if raw_identifier.match?(/\A\d+\z/)
+        scope.find_by(external_account_id: raw_identifier.to_i) || scope.find_by(id: raw_identifier)
+      else
+        scope.find_by(id: raw_identifier)
+      end
     end
 
     def each_account

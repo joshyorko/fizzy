@@ -69,7 +69,7 @@ class Mcp::Resources
       in [ "accounts", account_id, "overview" ]
         with_account(account_id) { |account, user| overview_hash(account, user) }
       in [ "accounts", account_id, "boards", board_id ]
-        with_account(account_id) { |_account, user| board_resource_hash(user.boards.includes(:columns).find(board_id)) }
+        with_account(account_id) { |_account, user| board_resource_hash(find_board_for_user(user, board_id)) }
       in [ "accounts", account_id, "cards", card_id ]
         with_account(account_id) { |account, user| card_resource_hash(account, find_card_for_user(user, card_id)) }
       else
@@ -151,16 +151,29 @@ class Mcp::Resources
       }
     end
 
+    def find_board_for_user(user, board_id)
+      user.boards.includes(:columns).find_by(id: board_id) || raise(Error.new("Resource not found", code: -32004))
+    end
+
     def find_card_for_user(user, identifier)
-      user.accessible_cards.published.preloaded.find_by(id: identifier) ||
-        user.accessible_cards.published.preloaded.find_by(number: identifier) ||
-        raise(Error.new("Resource not found", code: -32004))
+      relation = user.accessible_cards.published.preloaded
+      card = if identifier.to_s.match?(/\A\d+\z/)
+        relation.find_by(number: identifier.to_i)
+      else
+        relation.find_by(id: identifier)
+      end
+
+      card || raise(Error.new("Resource not found", code: -32004))
     end
 
     def with_account(identifier)
+      raw_identifier = identifier.to_s.delete_prefix("/")
       scope = accessible_accounts
-      account = scope.find_by(id: identifier.to_s.delete_prefix("/")) ||
-        scope.find_by(external_account_id: identifier)
+      account = if raw_identifier.match?(/\A\d+\z/)
+        scope.find_by(external_account_id: raw_identifier.to_i) || scope.find_by(id: raw_identifier)
+      else
+        scope.find_by(id: raw_identifier)
+      end
       user = @identity.users.active.find_by(account: account)
 
       if account && user

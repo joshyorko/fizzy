@@ -1076,6 +1076,53 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_matches_output_schema card_show["outputSchema"], @response.parsed_body.dig("result", "structuredContent")
   end
 
+  test "trailing slash mcp endpoint and audience canonicalize cleanly" do
+    client = Oauth::Client.create!(
+      name: "SlashClient",
+      redirect_uris: [ "https://chat.openai.com/aip/plugin/oauth/callback" ],
+      scopes: %w[ read write ]
+    )
+    trailing_slash_token = identities(:david).access_tokens.create!(
+      description: "Trailing slash audience",
+      permission: "read",
+      oauth_client: client,
+      audience: "#{mcp_url(script_name: nil)}/",
+      account: accounts(:'37s')
+    ).raw_token
+
+    untenanted { get "/.well-known/oauth-protected-resource/mcp/" }
+    assert_response :success
+    assert_equal mcp_url(script_name: nil), @response.parsed_body["resource"]
+
+    untenanted do
+      post "/mcp/", params: tool_call("account_list").to_json, headers: json_headers(trailing_slash_token)
+    end
+    assert_response :success
+    assert_equal [ accounts(:'37s').id ], @response.parsed_body.dig("result", "structuredContent", "accounts").pluck("id")
+  end
+
+  test "read only env flag filters write tools from discovery and blocks execution" do
+    with_env "FIZZY_MCP_READ_ONLY", "true" do
+      untenanted do
+        post mcp_path, params: json_rpc("tools/list").to_json, headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      tools = @response.parsed_body.dig("result", "tools")
+      assert tools.all? { |tool| tool.dig("annotations", "readOnlyHint") == true }
+      assert_not_includes tools.pluck("name"), "card_create"
+
+      untenanted do
+        post mcp_path,
+          params: tool_call("card_create", account_id: @account_id, board_id: boards(:writebook).id, title: "Blocked").to_json,
+          headers: json_headers(@write_token)
+      end
+
+      assert_response :success
+      assert_equal(-32602, @response.parsed_body.dig("error", "code"))
+    end
+  end
+
   private
     def json_headers(token = nil)
       { "CONTENT_TYPE" => "application/json", "ACCEPT" => "application/json" }.tap do |headers|
