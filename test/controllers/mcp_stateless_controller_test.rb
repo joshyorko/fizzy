@@ -197,6 +197,77 @@ class McpStatelessControllerTest < ActionDispatch::IntegrationTest
     assert_match "insufficient_scope", result.dig("_meta", "mcp/www_authenticate")
   end
 
+  test "modern read token catalog omits write tools and stays private" do
+    @token = fixture_access_token(:jasons_api_token)
+    post_request "tools/list"
+    assert_response :success
+    assert_equal "no-store", response.headers["Cache-Control"]
+
+    result = response.parsed_body.fetch("result")
+    assert_equal "private", result["cacheScope"]
+    names = result.fetch("tools").pluck("name")
+    assert_equal names.sort, names
+    assert_includes names, "board_list"
+    Mcp::Toolbox::WRITE_TOOLS.each do |write_tool|
+      assert_not_includes names, write_tool
+    end
+  end
+
+  test "modern notifications without request id return 202 accepted" do
+    body = {
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { _meta: metadata, requestId: 42 }
+    }
+    untenanted do
+      post mcp_path, params: body.to_json, headers: request_headers("notifications/cancelled", {})
+    end
+
+    assert_response :accepted
+  end
+
+  test "invalid utf8 in base64 encoded Mcp-Name header is rejected cleanly" do
+    invalid_utf8 = Base64.strict_encode64("\xff\xfe".b)
+    post_request "tools/call", { name: "identity_show", arguments: {} },
+      headers: { "Mcp-Name" => "=?base64?#{invalid_utf8}?=" }
+
+    assert_response :bad_request
+    assert_equal(-32020, response.parsed_body.dig("error", "code"))
+  end
+
+  test "SEP-2243 custom tool parameter headers are validated when declared" do
+    Mcp::Toolbox.stubs(:header_parameters_for).with("board_list").returns([
+      { path: [ "account_id" ], header: "Mcp-Param-Account", type: "string" },
+      { path: [ "limit" ], header: "Mcp-Param-Limit", type: "integer" }
+    ])
+
+    account_slug = accounts(:"37s").external_account_id.to_s
+
+    # Missing required Mcp-Param-Account when argument is present -> 400 -32020
+    post_request "tools/call", { name: "board_list", arguments: { account_id: account_slug, limit: 5 } }
+    assert_response :bad_request
+    assert_equal(-32020, response.parsed_body.dig("error", "code"))
+
+    # Mismatched header value -> 400 -32020
+    post_request "tools/call", { name: "board_list", arguments: { account_id: account_slug, limit: 5 } },
+      headers: { "Mcp-Param-Account" => "wrong", "Mcp-Param-Limit" => "5" }
+    assert_response :bad_request
+    assert_equal(-32020, response.parsed_body.dig("error", "code"))
+
+    # Header sent when argument omitted -> 400 -32020
+    post_request "tools/call", { name: "board_list", arguments: { account_id: account_slug } },
+      headers: { "Mcp-Param-Account" => account_slug, "Mcp-Param-Limit" => "5" }
+    assert_response :bad_request
+    assert_equal(-32020, response.parsed_body.dig("error", "code"))
+
+    # Matching headers (including base64 encoded string) -> 200 OK
+    encoded_account = "=?base64?#{Base64.strict_encode64(account_slug)}?="
+    post_request "tools/call", { name: "board_list", arguments: { account_id: account_slug, limit: 5 } },
+      headers: { "Mcp-Param-Account" => encoded_account, "Mcp-Param-Limit" => "5" }
+    assert_response :success
+    assert_kind_of Array, response.parsed_body.dig("result", "structuredContent", "boards")
+  end
+
   private
     def metadata
       { "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
