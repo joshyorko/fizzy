@@ -102,6 +102,17 @@ jobs:
               echo "rbenv install support is required to add Ruby $ruby_version on the self-hosted runner." >&2
               exit 1
             fi
+            # A Ruby released after the runner's ruby-build has no definition yet; refresh the plugin checkout first.
+            if ! rbenv install --list-all | grep -Fx "$ruby_version" >/dev/null; then
+              ruby_build_dir="$RBENV_ROOT/plugins/ruby-build"
+              if [ -d "$ruby_build_dir/.git" ]; then
+                echo "Updating ruby-build to find a definition for Ruby $ruby_version"
+                git -C "$ruby_build_dir" pull --ff-only --quiet
+              else
+                echo "ruby-build has no definition for Ruby $ruby_version; upgrade ruby-build on the self-hosted runner." >&2
+                exit 1
+              fi
+            fi
             rbenv install -s "$ruby_version"
           fi
           rbenv shell "$ruby_version"
