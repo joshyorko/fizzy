@@ -86,7 +86,7 @@ jobs:
 
       - name: Set up Ruby on runner
         shell: bash
-        run: | # zizmor: ignore[adhoc-packages] -- Bootstrap the exact Bundler version recorded in Gemfile.lock.
+        run: |
           set -euo pipefail
           ruby_version="$(tr -d '\n' < .ruby-version)"
           runner_home="$(getent passwd "$(id -un)" | cut -d: -f6)"
@@ -118,38 +118,7 @@ jobs:
           rbenv shell "$ruby_version"
           rbenv rehash
           ruby -v
-          bundler_version="$(awk '/^BUNDLED WITH$/ { getline; gsub(/[[:space:]]/, ""); print; exit }' Gemfile.lock)"
-          test -n "$bundler_version"
-          if ! bundle "_${bundler_version}_" -v >/dev/null 2>&1; then
-            gem install bundler -v "$bundler_version" --no-document
-            rbenv rehash
-          fi
-          bundle -v
           printf 'RBENV_VERSION=%s\n' "$ruby_version" >> "$GITHUB_ENV"
-
-      - name: Configure persistent Bundler path
-        shell: bash
-        run: |
-          set -euo pipefail
-          runner_home="$(getent passwd "$(id -un)" | cut -d: -f6)"
-          bundle_path="$runner_home/.local/share/bundle/fizzy/$RBENV_VERSION"
-          bundle_app_config="$runner_home/.config/bundle/fizzy/$RBENV_VERSION"
-          mkdir -p "$bundle_path" "$bundle_app_config"
-          {
-            printf 'BUNDLE_PATH=%s\n' "$bundle_path"
-            printf 'BUNDLE_APP_CONFIG=%s\n' "$bundle_app_config"
-          } >> "$GITHUB_ENV"
-
-      - name: Install bundle
-        shell: bash
-        run: |
-          set -euo pipefail
-          runner_home="$(getent passwd "$(id -un)" | cut -d: -f6)"
-          export RBENV_ROOT="${RBENV_ROOT:-$runner_home/.rbenv}"
-          export PATH="$RBENV_ROOT/bin:$RBENV_ROOT/shims:$PATH"
-          eval "$(rbenv init - bash)"
-          rbenv shell "$RBENV_VERSION"
-          bundle check || bundle install --jobs 4 --retry 3
 
       - name: Write deploy secrets to local files
         shell: bash
@@ -292,7 +261,8 @@ jobs:
           rbenv shell "$RBENV_VERSION"
 
           kamal_cmd() {
-            bundle exec kamal "$@"
+            # bin/kamal runs the locked Kamal gem on its own; the runner never needs the app bundle and its native extensions.
+            bin/kamal "$@"
           }
 
           if [ "$ACTION" = "setup" ]; then
