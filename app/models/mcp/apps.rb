@@ -18,15 +18,20 @@ class Mcp::Apps
     }
   }.freeze
 
-  ASSETS_DIR = Rails.root.join("app/assets/mcp_apps")
+  # Not under app/assets, where the layout's stylesheet_link_tag :app would load the widget's CSS into Fizzy itself.
+  ASSETS_DIR = Rails.root.join("lib/mcp_apps")
   SCRIPTS = %w[ dom.js rich_text.js integration.js views.js board_app.js ].freeze
 
-  # The sandbox can't load anything, so the widget carries the parts of Fizzy it draws with.
+  # The sandbox can't load anything, so the widget carries the parts of Fizzy it draws with. They stay in the
+  # order the app links them, because its own rules rely on that.
   FIZZY_STYLESHEETS = %w[
-    _global reset base buttons avatars blank-slates drag_and_drop golden-effect steps cards card-columns
+    _global attachments avatars base blank-slates bubble buttons card-columns card-perma cards comments dividers
+    drag_and_drop golden-effect inputs lexxy reset steps utilities
   ].freeze
+  LEXXY_STYLESHEETS = %w[ lexxy-variables lexxy-content ].freeze
   FIZZY_ICONS = %w[
-    add arrow-left attachment board caret-down check check-circle close collapse comment expand golden-ticket lock maximize refresh search share
+    add arrow-left arrow-right attachment board caret-down check check-circle close collapse comment expand golden-ticket
+    lock maximize refresh refresh--meta search share tag-outline
   ].freeze
   INLINE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';"
 
@@ -109,18 +114,11 @@ class Mcp::Apps
     end
 
     private
-      # The widget cannot fetch the two decorations from the Rails asset pipeline.
-      def candy_factory_styles
-        Rails.root.join("app/assets/stylesheets/candy-factory.css").read.gsub(/url\("(candy-[\w-]+\.svg)(#running)?"\)/) do
-          file, fragment = Regexp.last_match.captures
-          svg = Rails.root.join("app/assets/images", file).read
-          %(url("data:image/svg+xml;base64,#{Base64.strict_encode64(svg)}#{fragment}"))
-        end
-      end
-
       def build_board_app_html
-        css = [ fizzy_styles, fizzy_icons, read_asset("board_app.css") ].join("\n").gsub("</style", "<\\/style")
-        js = SCRIPTS.map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
+        css = [ stylesheet(*FIZZY_STYLESHEETS), "@layer base {", stylesheet(*LEXXY_STYLESHEETS), "}", fizzy_icons, read_asset("board_app.css"), stylesheet("candy-factory") ].join("\n").gsub("</style", "<\\/style")
+        scripts = SCRIPTS.map { |file| read_asset(file) }
+        scripts << Rails.root.join("app/javascript/lib/candy_factory.js").read
+        js = scripts.join("\n;").gsub("</script", "<\\/script")
 
         <<~HTML
           <!DOCTYPE html>
@@ -132,7 +130,6 @@ class Mcp::Apps
             <title>Fizzy</title>
             <style>
           #{css}
-          #{candy_factory_styles.gsub("</style", "<\\/style")}
             </style>
           </head>
           <body>
@@ -141,25 +138,32 @@ class Mcp::Apps
             </div>
             <script>
           #{js}
-          ;#{Rails.root.join("app/javascript/lib/candy_factory.js").read.gsub("</script", "<\\/script")}
             </script>
           </body>
           </html>
         HTML
       end
 
-      def fizzy_styles
-        FIZZY_STYLESHEETS.map { |name| app_asset("stylesheets/#{name}.css") }.join("\n").gsub(%r{/\*.*?\*/}m, "").gsub(/^\s*\n/, "")
+      def stylesheet(*names)
+        names.map { |name| app_asset("#{name}.css") }.join("\n")
+          .gsub(%r{/\*.*?\*/}m, "").gsub(/^@import .*$/, "").gsub(/^\s+/, "")
+          .gsub(/url\("([\w-]+\.svg)(#[\w-]+)?\s*"\)/) do
+            file, fragment = Regexp.last_match.captures
+            %(url("#{image_data(file)}#{fragment}"))
+          end
       end
 
       def fizzy_icons
-        FIZZY_ICONS.map do |name|
-          %(.icon--#{name} { --svg: url("data:image/svg+xml;base64,#{Base64.strict_encode64(app_asset("images/#{name}.svg"))}"); })
-        end.join("\n")
+        icons = FIZZY_ICONS.map { |name| %(.icon--#{name} { --svg: url("#{image_data("#{name}.svg")}"); }) }
+        [ *icons, %(.fz-boost { background-image: url("#{image_data("boost-color.svg")}"); }) ].join("\n")
       end
 
-      def app_asset(path)
-        Rails.root.join("app/assets", path).read
+      def image_data(filename)
+        "data:image/svg+xml;base64,#{Base64.strict_encode64(app_asset(filename))}"
+      end
+
+      def app_asset(filename)
+        Rails.application.assets.load_path.find(filename).content
       end
 
       def read_asset(filename)

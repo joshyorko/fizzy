@@ -171,6 +171,7 @@ fizzy-factory[active] {
 
     .card-columns .card.golden-effect {
       padding-inline: calc(var(--wrapper-end) + var(--card-padding-inline));
+      .card__background { inset: 5px var(--wrapper-end); }
       .card__header { margin-block-start: -4px; }
       .card__board { border-radius: 4px; }
       .fz-attach { inset-inline-end: var(--wrapper-end); }

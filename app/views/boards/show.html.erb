@@ -11,7 +11,7 @@
 
   <h1 class="header__title divider divider--fade full-width" data-bridge--title-target="header">
     <span class="overflow-ellipsis"><%= @board.name %></span>
-    <fizzy-factory data-board="<%= @board.id %>"></fizzy-factory>
+    <fizzy-factory id="<%= dom_id(@board, :candy_factory) %>" data-turbo-permanent data-board="<%= @board.id %>"></fizzy-factory>
   </h1>
 
   <div class="header__actions header__actions--end hide-on-native">
