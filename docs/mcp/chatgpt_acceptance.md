@@ -16,6 +16,10 @@ The portable [Rails MCP and Kanban changes](https://github.com/joshyorko/fizzy/p
 
 The implementation follows the [extension guide](https://developers.openai.com/plugins/build/extensions), [extension specification](https://github.com/openai/mcp-extensions/blob/8ffe0f651cf6118f666f6c3e76904b1d98a86ae9/docs/spec.md), [Bits and Bolts example](https://github.com/openai/mcp-extensions/tree/8ffe0f651cf6118f666f6c3e76904b1d98a86ae9/plugins/bits-and-bolts), [ChatGPT UI guide](https://developers.openai.com/plugins/build/chatgpt-ui) and [API reference](https://developers.openai.com/plugins/reference).
 
+## Verify widget registration
+
+After deploying, refresh Fizzy on the ChatGPT Plugins page and open a new conversation. Check that no private-tool warning appears for `fizzy_launch` or `fizzy_open`. Both read-only tools advertise the workspace to the model and app. The link tool requires a configured HTTPS origin. Mentions and settings helpers stay app-only with no widget template. Tool visibility leaves the OAuth and board access checks in force.
+
 ## Manual ChatGPT acceptance
 
 These steps require a separately authorized test installation. Local tests use Rails fixtures, Selenium Chromium and a simulated parent window. They cannot establish plugin availability, native UI behavior or OAuth consent in ChatGPT.

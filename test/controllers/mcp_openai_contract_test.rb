@@ -16,13 +16,39 @@ class McpOpenaiContractTest < ActionDispatch::IntegrationTest
       assert_equal true, launch.dig("annotations", "readOnlyHint")
       assert_empty launch.dig("inputSchema", "required")
       assert_equal %w[ global thread ], launch.dig("_meta", "openai/ui", "entrypoints").pluck("type").sort
-      assert_equal [ "app" ], launch.dig("_meta", "ui", "visibility")
       assert tools.key?(extensions.fetch("openai/mentions").fetch("searchTool"))
       settings = extensions.fetch("openai/settings")
       assert tools.fetch(settings.fetch("readTool")).dig("annotations", "readOnlyHint")
       assert_not tools.fetch(settings.fetch("updateTool")).dig("annotations", "readOnlyHint")
       assert_equal [ @account.id ], call("fizzy_launch", {}, modern: modern).fetch("accounts").pluck("id")
     end
+  end
+
+  test "only the workspace launch and link tools render widgets among the ChatGPT helpers" do
+    previous = ENV["BASE_URL"]
+    ENV["BASE_URL"] = "https://fizzy.example.org"
+
+    [ false, true ].each do |modern|
+      tools = request_mcp("tools/list", {}, modern: modern).fetch("result").fetch("tools").index_by { it["name"] }
+      assert_equal [ "deepLink" ], tools.fetch("fizzy_open").dig("_meta", "openai/ui", "entrypoints").pluck("type")
+
+      %w[ fizzy_launch fizzy_open ].each do |name|
+        tool = tools.fetch(name)
+        assert tool.dig("annotations", "readOnlyHint"), name
+        assert_equal %w[ model app ], tool.dig("_meta", "ui", "visibility"), name
+        assert_equal Mcp::Apps::LAUNCH_URI, tool.dig("_meta", "ui", "resourceUri"), name
+        assert_equal Mcp::Apps::LAUNCH_URI, tool.dig("_meta", "openai/outputTemplate"), name
+      end
+
+      %w[ fizzy_mentions fizzy_preferences fizzy_preferences_update ].each do |name|
+        meta = tools.fetch(name).fetch("_meta")
+        assert_equal [ "app" ], meta.dig("ui", "visibility"), name
+        assert_nil meta.dig("ui", "resourceUri"), name
+        assert_nil meta["openai/outputTemplate"], name
+      end
+    end
+  ensure
+    ENV["BASE_URL"] = previous
   end
 
   test "account-bound search returns readable scoped resources and never crosses memberships" do
