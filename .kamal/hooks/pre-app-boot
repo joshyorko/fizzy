@@ -17,6 +17,13 @@ writers=$(docker ps -q --filter "volume=$PWD/storage")
 if [ -n "$writers" ]; then
   # SQLite replication and the queue scheduler must never overlap between releases.
   current=$(docker ps -q --filter "volume=$PWD/storage" --filter label=service=fizzy --filter label=role=web)
+  if [ -f accept-first-handoff ] && [ -z "$current" ]; then
+    candidate=$(docker ps -q --filter "volume=$PWD/storage" --filter 'name=^/fizzy-pi-app-1$' --filter label=com.docker.compose.project=fizzy-pi)
+    if [ "$writers" = "$candidate" ]; then
+      current=$candidate
+      mv accept-first-handoff handoff-started
+    fi
+  fi
   if [ "$writers" != "$current" ] || [ "$(echo "$writers" | wc -l)" -ne 1 ]; then
     echo "Unexpected SQLite writer. Refusing to start another." >&2
     exit 1

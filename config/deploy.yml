@@ -114,14 +114,10 @@ accessories:
 #-- General configuration --#
 
 registry:
-<% if ENV["GITHUB_ACTIONS"] == "true" %>
   server: ghcr.io
   username: joshyorko
   password:
     - KAMAL_REGISTRY_PASSWORD
-<% else %>
-  server: localhost:5555
-<% end %>
 
 # Handy aliases for interacting with your deployment. For eaxmple: `bin/kamal console` will connect to a
 # Rails console in production.
@@ -142,13 +138,9 @@ volumes:
 # version inside the asset_path.
 asset_path: /rails/public/assets
 
-# Keep builder config available for manual fallback deploys.
+# Publish on the native ARM64 Actions runner.
 builder:
   arch: arm64
-<% unless ENV["GITHUB_ACTIONS"] == "true" %>
-  remote: ssh://<%= kamal_ssh_user %>@pi5-01
-  local: false
-<% end %>
 <% if ENV["GITHUB_ACTIONS"] == "true" %>
   cache:
     type: gha

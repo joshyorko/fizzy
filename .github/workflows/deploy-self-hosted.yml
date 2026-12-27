@@ -220,7 +220,7 @@ jobs:
           image_ref="ghcr.io/joshyorko/fizzy:${VERSION_INPUT}"
 
           for attempt in $(seq 1 60); do
-            if docker manifest inspect "$image_ref" >/dev/null 2>&1; then
+            if docker manifest inspect "$image_ref" 2>/dev/null | jq -e 'any(.manifests[]?; .platform.os == "linux" and .platform.architecture == "arm64")' >/dev/null; then
               echo "Found $image_ref"
               exit 0
             fi
@@ -255,6 +255,12 @@ jobs:
             kamal_cmd setup --skip-push --version "$VERSION_INPUT"
           else
             kamal_cmd deploy --skip-push --version "$VERSION_INPUT"
+          fi
+
+          if sudo -n test -f /srv/fizzy-pi-20261227/live/handoff-started; then
+            docker stop --time 40 fizzy-pi-connector-1
+            kamal_cmd accessory boot cloudflared
+            sudo -n mv /srv/fizzy-pi-20261227/live/handoff-started /srv/fizzy-pi-20261227/live/handoff-complete
           fi
 
       - name: Remove deployment credentials
