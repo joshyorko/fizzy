@@ -14,7 +14,14 @@ class Mcp::Toolbox
     end
   end
 
-  WRITE_TOOLS = %w[ column_update card_create card_update move_card comment_create card_assign step_update step_create ].freeze
+  include Attachments
+  include Workflows
+  extend WorkflowCatalog
+
+  WRITE_TOOLS = %w[
+    column_update card_create card_update move_card comment_create card_assign step_update step_create
+    attachment_create board_create column_create card_move_to_board comment_update card_watch card_pin
+  ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
   CARD_INDEX_VALUES = %w[ all maybe closed not_now stalled postponing_soon golden ].freeze
   CARD_SORT_VALUES = %w[ latest newest oldest ].freeze
@@ -102,6 +109,15 @@ class Mcp::Toolbox
             sorted_by: string_schema("Sort order: #{CARD_SORT_VALUES.join(', ')}"),
             tag: string_schema("Filter by tag title, with or without leading #"),
             assignee_id: string_schema("Filter by assigned user id"),
+            creator_id: string_schema("Card creator id"),
+            closer_id: string_schema("User who closed the card"),
+            stale_before: timestamp_schema("Last active before this timestamp"),
+            created_after: timestamp_schema("Created at or after this timestamp"),
+            created_before: timestamp_schema("Created before this timestamp"),
+            closed_after: timestamp_schema("Closed at or after this timestamp"),
+            closed_before: timestamp_schema("Closed before this timestamp"),
+            creation: string_schema("Created during: #{TimeWindowParser::VALUES.join(', ')}"),
+            closure: string_schema("Closed during: #{TimeWindowParser::VALUES.join(', ')}"),
             query: string_schema("Optional text search filter within the matching cards"),
             limit: integer_schema("Maximum results"),
             page: page_schema
@@ -178,7 +194,7 @@ class Mcp::Toolbox
             card_id: string_schema("Card id or card number"),
             body: rich_text_schema("Comment body")
           }, required: [ "card_id", "body" ], include_ui: include_ui)
-        ]
+        ] + workflow_definitions
       end
 
       def read_only_mode?
@@ -209,6 +225,7 @@ class Mcp::Toolbox
           required: required
         }
         meta = { securitySchemes: security_schemes }
+        meta["openai/fileParams"] = [ "file" ] if name == "attachment_create"
         if include_ui && (ui_meta = Mcp::Apps.tool_meta(name))
           meta[:ui] = ui_meta
         end
@@ -298,9 +315,23 @@ class Mcp::Toolbox
             columns: array_of_schema(column_schema),
             system_columns: system_columns_schema
           })
-        when "column_update"
+        when "attachment_create"
+          upload_schema
+        when "activity_list"
+          page_schema_for(:activities, activity_schema)
+        when "board_create"
+          object_schema(board: board_schema)
+        when "board_access_list"
+          page_schema_for(:accesses, object_schema(user: user_summary_schema, involvement: string_schema("Board involvement")))
+        when "card_watch"
+          object_schema(watching: boolean_schema("Watching this card"))
+        when "card_pin"
+          object_schema(pinned: boolean_schema("Pinned this card"))
+        when "step_list"
+          object_schema(steps: array_of_schema(step_schema))
+        when "column_update", "column_create"
           object_schema(column: column_schema)
-        when "card_list"
+        when "card_list", "pin_list"
           object_schema({
             cards: array_of_schema(card_schema),
             page: { type: "integer", description: "Current 1-based page number" },
@@ -312,7 +343,7 @@ class Mcp::Toolbox
             text: string_schema("Plain-text card description"),
             metadata: card_metadata_schema
           })
-        when "card_create", "card_update", "move_card"
+        when "card_create", "card_update", "move_card", "card_move_to_board"
           object_schema({
             card: card_schema,
             metadata: card_metadata_schema
@@ -348,7 +379,7 @@ class Mcp::Toolbox
             page: { type: "integer", description: "Current 1-based page number" },
             next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
           })
-        when "comment_create"
+        when "comment_create", "comment_update"
           object_schema(comment: comment_schema)
         else
           raise ArgumentError, "Missing output schema for #{name}"
@@ -537,16 +568,16 @@ class Mcp::Toolbox
   end
 
   def fetch(arguments)
-    account, _user, card = find_card(arguments.merge("card_id" => required_identifier_argument(arguments, "id")))
-
-    {
-      id: card.id,
-      title: card.title,
-      text: card.description.to_plain_text,
-      html: card.description.to_s,
-      url: card_url(account, card),
-      metadata: card_metadata(account, card)
-    }
+    with_found_card(arguments.merge("card_id" => required_identifier_argument(arguments, "id"))) do |account, _user, card|
+      {
+        id: card.id,
+        title: card.title,
+        text: card.description.to_plain_text,
+        html: card.description.to_s,
+        url: card_url(account, card),
+        metadata: card_metadata(account, card)
+      }
+    end
   end
 
   def identity_show(_arguments)
@@ -628,13 +659,13 @@ class Mcp::Toolbox
   end
 
   def card_show(arguments)
-    account, _user, card = find_card(arguments)
-
-    {
-      card: card_hash(account, card),
-      text: card.description.to_plain_text,
-      metadata: card_metadata(account, card)
-    }
+    with_found_card(arguments) do |account, _user, card|
+      {
+        card: card_hash(account, card),
+        text: card.description.to_plain_text,
+        metadata: card_metadata(account, card)
+      }
+    end
   end
 
   def card_create(arguments)
@@ -642,7 +673,7 @@ class Mcp::Toolbox
       board = user.boards.find(required_identifier_argument(arguments, "board_id"))
       attributes = {
         title: required_string_argument(arguments, "title"),
-        description: optional_string_argument(arguments, "description"),
+        description: rich_text(optional_string_argument(arguments, "description"), board),
         creator: user,
         status: "published"
       }
@@ -669,7 +700,7 @@ class Mcp::Toolbox
     with_found_card(arguments) do |account, _user, card|
       attributes = {}
       attributes["title"] = optional_string_argument(arguments, "title") if arguments.key?("title")
-      attributes["description"] = optional_string_argument(arguments, "description") if arguments.key?("description")
+      attributes["description"] = rich_text(optional_string_argument(arguments, "description"), card.board) if arguments.key?("description")
 
       Card.transaction do
         card.update!(attributes) if attributes.present?
@@ -807,19 +838,20 @@ class Mcp::Toolbox
   end
 
   def comment_list(arguments)
-    account, _user, card = find_card(arguments)
-    comments, page, next_page = paginate_relation(card.comments.chronologically.preloaded, arguments)
+    with_found_card(arguments) do |account, _user, card|
+      comments, page, next_page = paginate_relation(card.comments.chronologically.preloaded, arguments)
 
-    {
-      comments: comments.map { |comment| comment_hash(account, comment) },
-      page: page,
-      next_page: next_page
-    }
+      {
+        comments: comments.map { |comment| comment_hash(account, comment) },
+        page: page,
+        next_page: next_page
+      }
+    end
   end
 
   def comment_create(arguments)
     with_found_card(arguments) do |account, user, card|
-      comment = card.comments.create!(creator: user, body: required_string_argument(arguments, "body"))
+      comment = card.comments.create!(creator: user, body: rich_text(required_string_argument(arguments, "body"), card.board))
 
       {
         comment: comment_hash(account, comment.reload)
@@ -883,7 +915,7 @@ class Mcp::Toolbox
       sorted_by = optional_string_argument(arguments, "sorted_by").presence || "latest"
       raise Error.new("sorted_by must be one of: #{CARD_SORT_VALUES.join(', ')}", code: -32602) unless sorted_by.in?(CARD_SORT_VALUES)
 
-      cards.sorted_by(sorted_by)
+      filter_card_history(cards, arguments).sorted_by(sorted_by)
     end
 
     def paginate_cards(cards, user, arguments)
@@ -917,10 +949,6 @@ class Mcp::Toolbox
         card.title.to_s.match?(/#{Regexp.escape(query)}/i) ||
           card.description.to_plain_text.match?(/#{Regexp.escape(query)}/i)
       end.first(limit)
-    end
-
-    def find_card(arguments)
-      with_found_card(arguments) { |account, user, card| [ account, user, card ] }
     end
 
     def with_found_card(arguments)

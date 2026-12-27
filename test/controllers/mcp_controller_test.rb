@@ -162,28 +162,6 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_insufficient_scope_tool_result
   end
 
-  test "board create is not exposed as an mcp tool" do
-    untenanted do
-      post mcp_path,
-        params: json_rpc("tools/list").to_json,
-        headers: json_headers(@write_token)
-    end
-
-    assert_response :success
-    tool_names = @response.parsed_body.dig("result", "tools").pluck("name")
-    assert_not_includes tool_names, "board_create"
-
-    untenanted do
-      post mcp_path,
-        params: tool_call("board_create", account_id: @account_id, name: "Nope").to_json,
-        headers: json_headers(@write_token)
-    end
-
-    assert_response :success
-    assert_equal -32602, @response.parsed_body.dig("error", "code")
-    assert_equal "Unknown tool", @response.parsed_body.dig("error", "message")
-  end
-
   test "read token cannot update a column" do
     untenanted do
       post mcp_path,
@@ -210,7 +188,7 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     column_update = tools.find { |tool| tool["name"] == "column_update" }
     card_update = tools.find { |tool| tool["name"] == "card_update" }
 
-    assert_not tools.any? { |tool| tool["name"] == "board_create" }
+    assert tools.any? { |tool| tool["name"] == "board_create" }
     assert_equal [ "read", "write" ], column_update.dig("securitySchemes", 0, "scopes")
     assert_equal false, column_update.dig("annotations", "readOnlyHint")
     assert_equal false, column_update.dig("annotations", "destructiveHint")
@@ -795,6 +773,14 @@ class McpControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_includes @response.parsed_body.dig("result", "structuredContent", "boards").pluck("id"), boards(:writebook).id
+
+    assert_no_difference "ActiveStorage::Blob.count" do
+      untenanted do
+        post mcp_path, params: tool_call("attachment_create", account_id: accounts(:initech).id,
+          board_id: boards(:miltons_wish_list).id, content_base64: "YQ==").to_json, headers: json_headers(bound_token)
+      end
+      assert_equal(-32004, response.parsed_body.dig("error", "code"))
+    end
 
     untenanted do
       post mcp_path,

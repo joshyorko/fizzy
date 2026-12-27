@@ -88,7 +88,8 @@ Use Chrome MCP tools to interact with the running dev app for UI testing and deb
 
 - MCP endpoint: `/mcp`
 - Read tools use `read`; mutating tools require `read write` or a Read + Write personal access token.
-- Current mutating MCP tools: `column_update`, `card_create`, `card_update`, `move_card`, `card_assign`, `step_create`, `step_update`, `comment_create`.
+- See the [MCP catalog](docs/api/sections/mcp.md#tools-and-scopes) for all 16 reads and 15 writes. Use `move_card` for columns and `card_move_to_board` for a board change. Check destination visibility and assignees first.
+- Use `attachment_create` with the destination board and one of `content_base64` or a ChatGPT `file`. Insert its returned `embed` in the card description or comment body. Keep signed URLs and payloads out of logs.
 - Card descriptions and comment bodies are Action Text rich text. Send sanitized HTML in `description`/`body` for lists, links, bold text, and paragraphs; do not rely on Markdown rendering.
 - For agent workflow cards, use board-visible golden tickets: tag the card `#agent-instructions`, put the agent prompt in the description, use card steps for ordered work, and add completion tags like `#move-to-done`, `#close-on-complete`, or `#move-to-<column>`.
 - MCP `card_create`/`card_update` support `tag_titles`, `steps`, and `golden` for golden-ticket setup. `tag_titles` is idempotent and strips leading `#`; `steps` skips duplicate matching step content.

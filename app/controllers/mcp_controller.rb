@@ -63,6 +63,13 @@ class McpController < ApplicationController
   end
 
   private
+    # JSON-RPC reads raw_post itself. Keep the Rails parameter parser from
+    # logging the unfiltered request body on malformed JSON, including uploads.
+    def process_action(...)
+      request.request_parameters = {} if request.post?
+      super
+    end
+
     def mcp_server
       Mcp::Server.new(
         access_token: @access_token,

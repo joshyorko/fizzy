@@ -21,7 +21,13 @@ ActiveSupport.on_load :active_storage_blob do
     # other accounts (HackerOne #3943339). Cross-account access falls through to
     # the forbidden path.
     def unattached_accessible_to?(user)
-      user.present? && account_id == user.account_id
+      return false unless user.present? && account_id == user.account_id
+
+      if metadata.key?("mcp_board_id")
+        metadata["mcp_user_id"] == user.id && user.boards.exists?(id: metadata["mcp_board_id"])
+      else
+        true
+      end
     end
 end
 
