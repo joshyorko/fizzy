@@ -16,6 +16,7 @@ class Mcp::Toolbox
 
   include Attachments
   include AppTools
+  include CardDetails
   include Workflows
   include Parity
   extend WorkflowCatalog
@@ -702,6 +703,8 @@ class Mcp::Toolbox
     @include_ui = include_ui
     @edit_html = nil
     @card_previews = nil
+    @card_cover = nil
+    @shown_cards = []
     result public_send(name, arguments)
   end
 
@@ -814,6 +817,7 @@ class Mcp::Toolbox
   def card_show(arguments)
     with_found_card(arguments) do |account, _user, card|
       @card_previews = card_previews(card) if @include_ui
+      @card_cover = card_cover(card) if @include_ui
       @edit_html = card.description.body&.to_html.to_s if @include_ui && @access_token.write? && !self.class.read_only_mode?
       {
         card: card_hash(account, card),
@@ -1018,6 +1022,8 @@ class Mcp::Toolbox
         "fizzy/capabilities" => { write: @access_token.write? && !self.class.read_only_mode? }
       }
       meta["fizzy/previews"] = @card_previews if @card_previews.present?
+      meta["fizzy/cover"] = @card_cover if @card_cover.present?
+      meta["fizzy/cards"] = card_details(@shown_cards) if @include_ui && @shown_cards.any? && (payload.key?(:card) || payload.key?(:cards))
       meta["fizzy/editHtml"] = @edit_html if !@edit_html.nil? && @include_ui && @access_token.write? && !self.class.read_only_mode?
       meta["fizzy/context"] = { account_id: @last_account_id } if @last_account_id.present?
 
@@ -1451,6 +1457,8 @@ class Mcp::Toolbox
     end
 
     def card_hash(account, card)
+      @shown_cards << card
+
       {
         id: card.id,
         number: card.number,
