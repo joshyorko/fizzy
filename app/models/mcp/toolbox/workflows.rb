@@ -6,6 +6,8 @@ module Mcp::Toolbox::Workflows
         events = events.for_boards(user.boards.find(board_id).id)
       end
       events = events.for_creators(optional_identifier_argument(arguments, "creator_id"))
+      events = events.where(board_id: filter_values(arguments, "board_ids")) if arguments.key?("board_ids")
+      events = events.where(creator_id: filter_values(arguments, "creator_ids")) if arguments.key?("creator_ids")
       rows, page, next_page = paginate_relation(events.preloaded, arguments)
       { activities: rows.map { |event| activity_hash(account, event) }, page: page, next_page: next_page }
     end
@@ -106,6 +108,30 @@ module Mcp::Toolbox::Workflows
         board: board_hash(event.board), creator: user_summary_hash(event.creator),
         card_id: card.id, title: card.title, url: url
       }
+    end
+
+    def filter_values(arguments, key)
+      values = string_array_argument(arguments[key], key)
+      if values.size > 100 || values.any?(&:blank?)
+        raise Mcp::Toolbox::Error.new("#{key} accepts up to 100 nonblank values", code: -32602)
+      end
+      values.uniq
+    end
+
+    def filter_card_sets(cards, arguments)
+      { "board_ids" => :board_id, "column_ids" => :column_id, "card_ids" => :id, "creator_ids" => :creator_id }.each do |key, column|
+        cards = cards.where(column => filter_values(arguments, key)) if arguments.key?(key)
+      end
+      cards = cards.assigned_to(filter_values(arguments, "assignee_ids")) if arguments.key?("assignee_ids")
+      cards = cards.closed_by(filter_values(arguments, "closer_ids")) if arguments.key?("closer_ids")
+      cards = cards.tagged_with(filter_values(arguments, "tag_ids")).distinct if arguments.key?("tag_ids")
+      if arguments.key?("assignment_status")
+        unless required_string_argument(arguments, "assignment_status") == "unassigned"
+          raise Mcp::Toolbox::Error.new("assignment_status must be unassigned", code: -32602)
+        end
+        cards = cards.unassigned
+      end
+      cards
     end
 
     def filter_card_history(cards, arguments)

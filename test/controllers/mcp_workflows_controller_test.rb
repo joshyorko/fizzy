@@ -325,6 +325,18 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     assert_error(-32602, "card_list", created_after: 1.day.from_now.iso8601, created_before: Time.current.iso8601)
   end
 
+  test "combined card and activity filters stay inside board access" do
+    card = call_tool("card_create", board_id: @board.id, title: "Matching synthetic card", tag_titles: [ "filters" ]).fetch("card")
+    tags = @board.cards.find(card["id"]).tag_ids
+    filters = { board_ids: [ @board.id, boards(:private).id ], card_ids: [ card["id"] ], tag_ids: tags,
+      creator_ids: [ users(:david).id ], assignment_status: "unassigned", terms: [ "Matching" ] }
+    assert_equal [ card["id"] ], call_tool("card_list", **filters).fetch("cards").pluck("id")
+    assert_empty call_tool("card_list", **filters, board_ids: [ boards(:private).id ]).fetch("cards")
+    assert_empty call_tool("activity_list", board_ids: [ boards(:private).id ]).fetch("activities")
+    assert_error(-32602, "card_list", assignment_status: "unknown")
+    assert_error(-32602, "card_list", tag_ids: [ nil ])
+  end
+
   private
     def rpc(name, **arguments)
       params = { name: name, arguments: { account_id: @account.id }.merge(arguments) }

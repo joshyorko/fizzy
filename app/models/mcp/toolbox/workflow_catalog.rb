@@ -21,7 +21,8 @@ module Mcp::Toolbox::WorkflowCatalog
           sha256: string_schema("Expected SHA-256 hex digest of the file bytes")
         ), required: %w[ account_id board_id ]),
         read_tool("activity_list", "List activity", "List recent events on accessible boards, newest first.", account.merge(paging,
-          board_id: string_schema("Board id"), creator_id: string_schema("Event creator id")
+          board_id: string_schema("Board id"), creator_id: string_schema("Event creator id"),
+          board_ids: array_schema("Board IDs"), creator_ids: array_schema("Event creator IDs")
         ), required: %w[ account_id ]),
         write_tool("board_create", "Create board", "Create a private board unless account-wide access is explicitly requested.", account.merge(
           name: string_schema("Board name"), all_access: boolean_schema("Give all account members access")

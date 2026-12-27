@@ -107,6 +107,15 @@ class Mcp::Toolbox
           }, required: [ "account_id", "board_id", "column_id" ], idempotent: true, include_ui: include_ui),
           read_tool("card_list", "List cards", "Use this when the user wants accessible cards in an account, board, or active workflow column.", {
             account_id: string_schema("Account id or account slug"),
+            board_ids: array_schema("Board IDs"),
+            card_ids: array_schema("Card UUIDs"),
+            column_ids: array_schema("Workflow column IDs"),
+            tag_ids: array_schema("Tag IDs"),
+            assignee_ids: array_schema("Assignee IDs"),
+            creator_ids: array_schema("Creator IDs"),
+            closer_ids: array_schema("Closer IDs"),
+            terms: array_schema("Search terms"),
+            assignment_status: string_schema("Use unassigned for cards without assignees"),
             board_id: string_schema("Board id"),
             column_id: string_schema("Column id"),
             indexed_by: string_schema("Card set filter: #{CARD_INDEX_VALUES.join(', ')}"),
@@ -950,11 +959,15 @@ class Mcp::Toolbox
       sorted_by = optional_string_argument(arguments, "sorted_by").presence || "latest"
       raise Error.new("sorted_by must be one of: #{CARD_SORT_VALUES.join(', ')}", code: -32602) unless sorted_by.in?(CARD_SORT_VALUES)
 
-      filter_card_history(cards, arguments).sorted_by(sorted_by)
+      filter_card_history(filter_card_sets(cards, arguments), arguments).sorted_by(sorted_by)
     end
 
     def paginate_cards(cards, user, arguments)
-      if (query = optional_string_argument(arguments, "query")).present?
+      query = optional_string_argument(arguments, "query")
+      if arguments.key?("terms")
+        query = [ query, *filter_values(arguments, "terms") ].compact.join(" ")
+      end
+      if query.present?
         page = page_for(arguments)
         limit = limit_for(arguments)
         matching_ids = search_cards(user, query, 200).map { |_account, card| card.id }
