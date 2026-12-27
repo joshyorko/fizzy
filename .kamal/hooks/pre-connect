@@ -42,15 +42,8 @@ if [ -z "$HOSTS" ]; then
   exit 0
 fi
 
-OLD_IFS=$IFS
-IFS=','
-set -- $HOSTS
-IFS=$OLD_IFS
-
-for host in "$@"; do
-  host="$(printf '%s' "$host" | xargs)"
-  [ -z "$host" ] && continue
-
-  echo "pre-connect: checking SSH for ${SSH_USER}@${host}"
-  run_ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "${SSH_USER}@${host}" "echo ok >/dev/null"
-done
+[ "$HOSTS" = pi5-01 ] || exit 1
+# Evaluate host identity on the server.
+# shellcheck disable=SC2016
+run_ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes "$SSH_USER@$HOSTS" \
+  'test "$(hostname)" = pi5-01 && test "$(uname -m)" = aarch64'

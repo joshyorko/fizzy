@@ -2,6 +2,11 @@ name: Build and publish container image to GHCR
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_only:
+        description: Publish the ARM64 image without deploying
+        type: boolean
+        default: false
 
 concurrency:
   group: publish-${{ github.workflow }}-${{ github.ref }}
@@ -37,9 +42,9 @@ jobs:
           echo "short_sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build and push amd64 image with Kamal
+    name: Build and push ARM64 image with Kamal
     needs: prepare
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
@@ -81,10 +86,11 @@ jobs:
 
   deploy:
     name: Handoff to Kamal deploy
+    if: ${{ !inputs.publish_only }}
     needs:
       - prepare
       - build
-    uses: $/.github/workflows/deploy-self-hosted.yml
+    uses: ./.github/workflows/deploy-self-hosted.yml
     permissions:
       contents: read
       packages: read

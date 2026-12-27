@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+[ "$KAMAL_HOSTS" = pi5-01 ] || exit 1
+user=$(sed -n 's/^KAMAL_SSH_USER=//p' .env.kamal.local)
+[ -n "$user" ] || exit 1
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$user@pi5-01" 'sudo -n sh -se' <<'REMOTE'
+[ "$(hostname)" = pi5-01 ]
+[ "$(uname -m)" = aarch64 ]
+cd /srv/fizzy-pi-20261227/live
+for name in production production_queue production_cache production_cable; do
+  test -s "storage/$name.sqlite3"
+done
+test -s connector
+test -r guard.sh
+test "$(grep -c 'path: litestream/pi5-01-20261227-10b79293/' litestream.yml)" -eq 4
+writers=$(docker ps -q --filter "volume=$PWD/storage")
+if [ -n "$writers" ]; then
+  # SQLite replication and the queue scheduler must never overlap between releases.
+  current=$(docker ps -q --filter "volume=$PWD/storage" --filter label=service=fizzy --filter label=role=web)
+  if [ "$writers" != "$current" ] || [ "$(echo "$writers" | wc -l)" -ne 1 ]; then
+    echo "Unexpected SQLite writer. Refusing to start another." >&2
+    exit 1
+  fi
+  docker stop --time 90 "$current"
+fi
+REMOTE

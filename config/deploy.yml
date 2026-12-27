@@ -9,6 +9,11 @@ kamal_public_host = ENV.fetch("KAMAL_PUBLIC_HOST")
 kamal_ssh_user = ENV.fetch("KAMAL_SSH_USER")
 kamal_storage_path = ENV.fetch("KAMAL_STORAGE_PATH")
 kamal_mailer_from_address = ENV.fetch("KAMAL_MAILER_FROM_ADDRESS")
+unless kamal_server_alias == "pi5-01" && kamal_ssh_user.match?(/\A[a-z_][a-z0-9_-]*\z/) &&
+    kamal_public_host == "fizzy.joshyorko.com" && kamal_storage_path == "/srv/fizzy-pi-20261227/live/storage"
+  abort "Refusing an unexpected Fizzy deployment target"
+end
+
 s3_endpoint = ENV.fetch("S3_ENDPOINT")
 s3_bucket = ENV.fetch("S3_BUCKET")
 s3_region = ENV.fetch("S3_REGION", "auto")
@@ -27,6 +32,8 @@ end
 %>
 # Name of this app
 service: fizzy
+deploy_timeout: 120
+drain_timeout: 60
 image: joshyorko/fizzy
 
 
@@ -35,7 +42,11 @@ image: joshyorko/fizzy
 # Where to deploy fizzy
 servers:
   web:
-    - <%= kamal_server_alias %>
+    hosts:
+      - <%= kamal_server_alias %>
+    options:
+      entrypoint: /bin/bash
+    cmd: /guard.sh ./bin/thrust ./bin/rails server
 
 # How you connect to your server
 ssh:
@@ -71,6 +82,8 @@ env:
     MAILER_FROM_ADDRESS: <%= kamal_mailer_from_address %>
     SMTP_ADDRESS: smtp.gmail.com
     MULTI_TENANT: false # Set to true to allow multiple accounts to sign up
+    WEB_CONCURRENCY: 2
+    JOB_CONCURRENCY: 2
     SOLID_QUEUE_IN_PUMA: true # Run background jobs in the app container
     OAUTH_ACCEPTANCE_ENABLED: true
     OAUTH_CIMD_ENABLED: true
@@ -91,21 +104,24 @@ env:
 
 accessories:
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared@sha256:e159df716ebed6bb27ebd57165c16744c034756bd1b28fff63390367bc9197a3
     host: <%= kamal_server_alias %>
-    cmd: tunnel --no-autoupdate run
-    env:
-      secret:
-        - TUNNEL_TOKEN:CLOUDFLARED_TOKEN
+    cmd: tunnel --no-autoupdate run --token-file /run/connector
+    volumes:
+      - "/srv/fizzy-pi-20261227/live/connector:/run/connector:ro"
 
 
 #-- General configuration --#
 
 registry:
+<% if ENV["GITHUB_ACTIONS"] == "true" %>
   server: ghcr.io
   username: joshyorko
   password:
     - KAMAL_REGISTRY_PASSWORD
+<% else %>
+  server: localhost:5555
+<% end %>
 
 # Handy aliases for interacting with your deployment. For eaxmple: `bin/kamal console` will connect to a
 # Rails console in production.
@@ -118,6 +134,8 @@ aliases:
 # Use a persistent host path for sqlite database files and local Active Storage files.
 volumes:
   - "<%= kamal_storage_path %>:/rails/storage"
+  - "/srv/fizzy-pi-20261227/live/litestream.yml:/rails/config/litestream.yml:ro"
+  - "/srv/fizzy-pi-20261227/live/guard.sh:/guard.sh:ro"
 
 # Bridge fingerprinted assets, like JS and CSS, between versions to avoid
 # hitting 404 on in-flight requests. Combines all files from new and old
@@ -126,11 +144,15 @@ asset_path: /rails/public/assets
 
 # Keep builder config available for manual fallback deploys.
 builder:
-  arch: amd64
+  arch: arm64
+<% unless ENV["GITHUB_ACTIONS"] == "true" %>
+  remote: ssh://<%= kamal_ssh_user %>@pi5-01
+  local: false
+<% end %>
 <% if ENV["GITHUB_ACTIONS"] == "true" %>
   cache:
     type: gha
-    options: mode=max,scope=fizzy-self-hosted-amd64
+    options: mode=max,scope=fizzy-self-hosted-arm64
 <% end %>
   args:
     OCI_SOURCE: <%= source_url %>

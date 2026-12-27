@@ -72,7 +72,7 @@ jobs:
 
   deploy:
     needs: prepare
-    runs-on: ${{ fromJSON(vars.SELF_HOSTED_RUNNER_LABELS_JSON || '["self-hosted"]') }}
+    runs-on: [self-hosted, Linux, ARM64, pi5-01, kamal, fizzy]
     timeout-minutes: 90
     permissions:
       contents: read
@@ -97,8 +97,8 @@ jobs:
             exit 1
           fi
           eval "$(rbenv init - bash)"
-          if ! rbenv versions --bare | grep -Fxq "$ruby_version"; then
-            if ! rbenv commands | grep -Fxq install; then
+          if ! rbenv versions --bare | grep -Fx "$ruby_version" >/dev/null; then
+            if ! rbenv commands | grep -Fx install >/dev/null; then
               echo "rbenv install support is required to add Ruby $ruby_version on the self-hosted runner." >&2
               exit 1
             fi
@@ -138,10 +138,12 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           S3_ACCESS_KEY_ID: ${{ secrets.S3_ACCESS_KEY_ID }}
           S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
-          CLOUDFLARED_TOKEN: ${{ secrets.CLOUDFLARED_TOKEN }}
         run: |
           set -euo pipefail
 
+          umask 077
+          [[ "$KAMAL_SERVER_ALIAS" == pi5-01 && "$KAMAL_KNOWN_HOST" == pi5-01 ]]
+          [[ "$KAMAL_STORAGE_PATH" == /srv/fizzy-pi-20261227/live/storage ]]
           mkdir -p config
 
           missing=0
@@ -160,8 +162,7 @@ jobs:
             SMTP_USERNAME \
             SMTP_PASSWORD \
             S3_ACCESS_KEY_ID \
-            S3_SECRET_ACCESS_KEY \
-            CLOUDFLARED_TOKEN
+            S3_SECRET_ACCESS_KEY
           do
             if [ -z "${!key:-}" ]; then
               echo "Missing required Actions setting: $key" >&2
@@ -186,7 +187,6 @@ jobs:
             printf 'SMTP_PASSWORD=%s\n' "$SMTP_PASSWORD"
             printf 'S3_ACCESS_KEY_ID=%s\n' "$S3_ACCESS_KEY_ID"
             printf 'S3_SECRET_ACCESS_KEY=%s\n' "$S3_SECRET_ACCESS_KEY"
-            printf 'CLOUDFLARED_TOKEN=%s\n' "$CLOUDFLARED_TOKEN"
           } > .env.kamal.local
 
           chmod 600 .env.kamal.local
@@ -197,7 +197,7 @@ jobs:
           KAMAL_SERVER_ALIAS: ${{ secrets.KAMAL_SERVER_ALIAS || vars.KAMAL_SERVER_ALIAS }}
         run: |
           set -euo pipefail
-          ssh -o BatchMode=yes "$KAMAL_SERVER_ALIAS" "echo runner-ssh-ok >/dev/null"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$KAMAL_SERVER_ALIAS" "echo runner-ssh-ok >/dev/null"
 
       - name: Log in to GHCR
         shell: bash
@@ -232,20 +232,6 @@ jobs:
           echo "Timed out waiting for $image_ref" >&2
           exit 1
 
-      - name: Prepare runner SSH state
-        shell: bash
-        env:
-          KAMAL_KNOWN_HOST: ${{ secrets.KAMAL_KNOWN_HOST || vars.KAMAL_KNOWN_HOST }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/.ssh"
-          chmod 700 "$HOME/.ssh"
-          touch "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
-          ssh-keygen -R "$KAMAL_KNOWN_HOST" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
-          ssh-keyscan "$KAMAL_KNOWN_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
       - name: Run Kamal on runner
         shell: bash
         env:
@@ -271,4 +257,7 @@ jobs:
             kamal_cmd deploy --skip-push --version "$VERSION_INPUT"
           fi
 
-          kamal_cmd accessory reboot cloudflared
+      - name: Remove deployment credentials
+        if: always()
+        shell: bash
+        run: rm -f -- .env.kamal.local
