@@ -29,6 +29,7 @@ module Fizzy
     # OAuth credentials the list above doesn't reach: a PKCE verifier, a device
     # code, client assertions and DPoP proofs.
     config.filter_parameters += [ :code_verifier, :device_code, :client_assertion, :dpop ]
+    config.filter_parameters += [ :download_url, :file_id, :content_base64, :attachable_sgid, :signed_id ]
 
     # What people write and search for, as bc3 filters it, so a request's log line carries none of it.
     # These are the fields the API and the MCP server send it in:

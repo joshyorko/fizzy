@@ -8,6 +8,22 @@ class Event < ApplicationRecord
 
   has_many :webhook_deliveries, class_name: "Webhook::Delivery", dependent: :delete_all
 
+  ACTIVITY_ACTIONS = %w[
+    card_assigned
+    card_auto_postponed
+    card_board_changed
+    card_closed
+    card_postponed
+    card_published
+    card_reopened
+    card_sent_back_to_triage
+    card_title_changed
+    card_triaged
+    card_unassigned
+    comment_created
+  ].freeze
+
+  scope :activities, -> { where(action: ACTIVITY_ACTIONS) }
   scope :chronologically, -> { order created_at: :asc, id: :desc }
   scope :reverse_chronologically, -> { order created_at: :desc, id: :desc }
   scope :for_creators, ->(ids) { where(creator_id: ids) if ids.present? }

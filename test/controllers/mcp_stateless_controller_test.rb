@@ -197,6 +197,23 @@ class McpStatelessControllerTest < ActionDispatch::IntegrationTest
     assert_match "insufficient_scope", result.dig("_meta", "mcp/www_authenticate")
   end
 
+  test "modern file input is advertised without UI negotiation and respects disabled tools" do
+    post_request "tools/list"
+    upload = response.parsed_body.dig("result", "tools").find { it["name"] == "attachment_create" }
+    assert_equal [ "file" ], upload.dig("_meta", "openai/fileParams")
+
+    previous = ENV["FIZZY_MCP_DISABLED_TOOLS"]
+    ENV["FIZZY_MCP_DISABLED_TOOLS"] = "attachment_create"
+    assert_no_difference "ActiveStorage::Blob.count" do
+      post_request "tools/call", name: "attachment_create", arguments: {
+        account_id: accounts(:"37s").id, board_id: boards(:writebook).id, content_base64: "YQ=="
+      }
+      assert_equal(-32602, response.parsed_body.dig("error", "code"))
+    end
+  ensure
+    ENV["FIZZY_MCP_DISABLED_TOOLS"] = previous
+  end
+
   test "modern read token catalog omits write tools and stays private" do
     @token = fixture_access_token(:jasons_api_token)
     post_request "tools/list"

@@ -260,7 +260,7 @@ class ActivitiesControllerTest < ActionDispatch::IntegrationTest
       next_path = next_page_from_link_header(@response.headers["Link"])
     end
 
-    total = Event.where(board: users(:kevin).boards).where(action: ActivitiesController::ACTIONS).count
+    total = Event.where(board: users(:kevin).boards).activities.count
     assert_equal total, all_ids.uniq.count
   end
 

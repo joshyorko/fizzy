@@ -38,33 +38,62 @@ Legacy clients retain `initialize`, `notifications/initialized`, and `ping`. Hea
 ## Architecture and upstream audit summary
 
 - **In-app Rails vs Ruby SDK**: Fizzy implements `/mcp` directly in Rails (`McpController`, `Mcp::Server`, `Mcp::Toolbox`, `Mcp::Resources`, `Mcp::Apps`) with no extra runtime service or SDK dependency. As of 2026-12-09, the official `mcp` Ruby SDK is at `v1.13.1` (`1.x` line; no `2.0` release yet, Tier 1 compliant with spec revision `2026-07-28`). Keeping the minimal in-app Rails implementation avoids an adapter layer for dual-era (`2026-07-28` + `2025-11-25`/`2025-06-18`) negotiation, OpenAI schema compatibility rules, and direct Active Record / `Current.with` / OAuth bearer challenge integration.
-- **Comparison to official hosted Fizzy MCP (`fizzy.do/ai/tools`)**: The official hosted server (`https://mcp.fizzy.do/mcp`, `fizzy-mcp-server v0.2.6`) exposes 79 tools (28 reads, 39 reversible writes, 12 sensitive writes) over an account-bound OAuth session, filters `tools/list` by read/write scope, and uses `2026-07-28` MRTR confirmations (`input_required`) for 11 irreversible/public-exposure writes (9 deletes plus `publish_board` and `unpublish_board`). Its private Go source is not assumed accessible; public behavior is confirmed from `https://www.fizzy.do/ai/tools`, `basecamp/fizzy`, `basecamp/mcp`, and `basecamp/fizzy-cli`.
+- **Comparison to official hosted Fizzy MCP (`fizzy.do/ai/tools`)**: The official hosted server (`https://mcp.fizzy.do/mcp`, `fizzy-mcp-server v0.2.13`) lists [80 tools](https://www.fizzy.do/ai/tools) including 28 reads over an account-bound OAuth session, filters `tools/list` by read/write scope, and uses `2026-07-28` MRTR confirmations (`input_required`) for 11 irreversible/public-exposure writes (9 deletes plus `publish_board` and `unpublish_board`). Its private Go source is not assumed accessible; public behavior is confirmed from `https://www.fizzy.do/ai/tools`, `basecamp/fizzy`, `basecamp/mcp`, and `basecamp/fizzy-cli`.
 - **MRTR (`input_required` / SEP-2322) deferral**: Self-hosted `/mcp` currently exposes only read tools and reversible write tools — no permanent deletes or public board publishing. Rather than adding destructive delete/publish tools solely to demonstrate MRTR or breaking reversible writes for existing clients, MRTR is intentionally deferred. If a sensitive irreversible operation is added later, it must bind short-lived AEAD/signed `requestState` to token, account, operation, and canonical arguments, reauthorize on retry, handle decline/cancel and replay/tampering, and fail closed for legacy clients that do not support MRTR.
 
 ## Tools and scopes
 
 Read tools require the `read` scope. Mutating tools require `read write` (or a `Read + Write` personal access token) and are omitted from `tools/list` for read-only tokens. Set `FIZZY_MCP_READ_ONLY=true` to disable all write tools server-wide regardless of token scope, or `FIZZY_MCP_DISABLED_TOOLS` to disable specific tools. See [`docs/mcp/upstream_comparison.md`](../../mcp/upstream_comparison.md) for the verified comparison against 37signals' hosted MCP server, upstream CLI MCP, and local packaging.
 
-Read tools (12):
+### Read tools (16)
 
 - `search`, `fetch` (OpenAI Company Knowledge / connector compatible schemas preserved)
 - `identity_show`, `account_list`
-- `board_list`, `board_show`
+- `board_list`, `board_show`, `board_access_list` (active members and involvement)
 - `column_list`
 - `card_list` (supports `board_id`, `column_id`, `indexed_by`, `sorted_by`, `tag`, `assignee_id`, `query`, `limit`, `page`)
 - `card_show`
 - `user_list`, `tag_list` (account- or board-scoped, paginated)
 - `comment_list` (paginated)
+- `activity_list` (newest first, optional `board_id` and event `creator_id`)
+- `pin_list` (your accessible pinned cards), `step_list` (ordered checklist for `card_id`)
 
-Mutating tools (8):
+### Mutating tools (15)
 
-- `column_update`
+- `board_create` (requires a name, private unless `all_access: true`), `column_create` (board, name and optional color), `column_update`
 - `card_create`, `card_update`, `move_card`
 - `card_assign` (toggles or explicitly sets assignment for active board members)
 - `step_create`, `step_update` (creates or toggles/renames individual checklist steps)
-- `comment_create`
+- `comment_create`, `comment_update` (your own comment on the specified card, replacement `body` and `comment_id`)
+- `attachment_create` (upload for a specific board)
+- `card_move_to_board` (destination `board_id` in the same account)
+- `card_watch` and `card_pin` (set your own `watching` or `pinned` boolean explicitly)
 
 All tools declare `outputSchema` (with nullable `["object", "null"]` for `card.column` and `["integer", "null"]` for `next_page`) and complete `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Argument types are strictly validated and malformed types return JSON-RPC `-32602`.
+
+### Card history and activity
+
+Use `account_id` for account and board operations. Card operations take `card_id` as a UUID or a number within an account. For activity, board access, pins and cards, start at `page: 1` and follow `next_page` until null. The default limit is 25 and the maximum is 50.
+
+On `card_list`, combine existing filters with `creator_id`, `closer_id`, `stale_before` (last activity), `created_after`, `created_before`, `closed_after` and `closed_before`. Use RFC 3339 timestamps with an offset. Lower bounds are inclusive and upper bounds are exclusive. Closure filters select currently closed cards. For a calendar window use `creation` or `closure` with `today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`, `lastmonth`, `thisyear` or `lastyear`.
+
+Use `move_card` for columns and system states. **Moving between boards changes who can see the card.** The native move clears its workflow column and moves its history. When you can administer a private destination, Fizzy also grants its current assignees access to that board.
+
+### Attach a file to a card or comment
+
+1. Call `attachment_create` with the destination account and board. Supply exactly one of `content_base64` (standard base64, no data URI) or `file`. You can include a filename, content type hint, caption and expected hex SHA-256. Empty files and files over 10 MiB (10,485,760 bytes) are rejected.
+2. Insert the returned `embed` HTML into `description` for `card_create` or `card_update`, or `body` for `comment_create` or `comment_update`. Updates replace the entire field. Keep any existing content you want to retain. The upload alone leaves a pending blob. It creates no card or comment.
+3. Read rendered HTML with `card_show`, `fetch` or `comment_list`. The upload result also includes `filename`, `content_type`, `byte_size`, `attachable_sgid` and `signed_id`. Treat signed identifiers as sensitive. Action Text uses the attachable SGID.
+
+Example upload arguments for a three-byte text file
+
+```json
+{"account_id":"1234567","board_id":"03f5v9zkft4hj9qq0lsn9ohcm","filename":"note.txt","content_type":"text/plain","content_base64":"SGkK"}
+```
+
+The [Apps SDK file input](https://developers.openai.com/apps-sdk/reference/) is advertised as `_meta["openai/fileParams"] = ["file"]`. ChatGPT supplies `file.download_url` and `file.file_id`, optionally `file.file_name` and `file.mime_type`. Top-level `filename` and `content_type` override those hints. Without a name the fallback is `attachment`. Active Storage identifies the bytes.
+
+Only HTTPS on port 443 at `files.oaiusercontent.com` and `files.openai.com` is accepted. The server sends a GET to the signed URL without the Fizzy token, pins a validated public IP, honors deployment network exclusions and refuses redirects and compressed responses. The URL and ChatGPT file ID are transient. Use base64 for other hosts. Pending files are scoped to the uploader and board. Existing embeds must belong to a published card or comment on the destination board. The embedded file follows the native record's visibility after attachment.
 
 ## MCP Apps (`io.modelcontextprotocol/ui`)
 
@@ -84,7 +113,7 @@ Card descriptions and comment bodies are Action Text rich text fields. Send HTML
 }
 ```
 
-Plain text is accepted, but Markdown is not the rich text format. HTML is sanitized before storage.
+Plain text is accepted, but Markdown is not the rich text format. Action Text sanitizes HTML when rendering.
 
 ## Column Colors
 
