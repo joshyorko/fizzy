@@ -25,8 +25,9 @@ class McpController < ApplicationController
       capabilities: {
         tools: { listChanged: false },
         resources: { listChanged: false },
-        extensions: Mcp::Apps.server_extension_capability
-      },
+        extensions: Mcp::Apps.server_extension_capability,
+        events: ({} if Mcp::Events.enabled?)
+      }.compact,
       endpoint: mcp_url(script_name: nil),
       authorization_server: oauth_authorization_server_url(script_name: nil),
       protected_resource: oauth_mcp_protected_resource_url(script_name: nil)

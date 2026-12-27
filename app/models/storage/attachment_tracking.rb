@@ -6,6 +6,7 @@ module Storage::AttachmentTracking
     # by the time after_destroy_commit runs
     before_destroy :snapshot_storage_context
     after_create_commit :record_storage_attach
+    after_create_commit :dispatch_mcp_attachment_event
     after_destroy_commit :record_storage_detach
   end
 
@@ -20,6 +21,16 @@ module Storage::AttachmentTracking
         blob: blob,
         delta: blob.byte_size,
         operation: "attach"
+    end
+
+    def dispatch_mcp_attachment_event
+      return unless Mcp::Events.enabled?
+      parent = record
+      parent = parent.record if parent.is_a?(ActionText::RichText)
+      card = parent.is_a?(Card) ? parent : (parent.card if parent.is_a?(Comment))
+      return unless card&.published?
+
+      Mcp::AttachmentDeliveryJob.perform_later(card, id, Current.user&.id || parent.creator_id, created_at)
     end
 
     def record_storage_detach

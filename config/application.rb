@@ -30,7 +30,7 @@ module Fizzy
     # code, client assertions and DPoP proofs.
     config.filter_parameters += [ :code_verifier, :device_code, :client_assertion, :dpop ]
     config.filter_parameters += [ :download_url, :file_id, :content_base64, :attachable_sgid, :signed_id ]
-    config.filter_parameters += [ :requestState, :inputResponses ]
+    config.filter_parameters += [ :requestState, :inputResponses, :delivery_url, :delivery_url_payload, :secrets_payload ]
 
     # What people write and search for, as bc3 filters it, so a request's log line carries none of it.
     # These are the fields the API and the MCP server send it in:
