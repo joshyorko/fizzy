@@ -1,16 +1,16 @@
 // The Rails board and the sandboxed ChatGPT board share this secret. Remember the
 // board across redraws in this document only. No preferences or card data change.
 customElements.define("fizzy-factory", class extends HTMLElement {
-  static observedAttributes = [ "data-board" ]
+  static observedAttributes = [ "data-board", "data-count" ]
   static #board
   #events
   #gesture
   #timer
   #held = false
 
-  attributeChangedCallback() {
+  attributeChangedCallback(name) {
     if (this.#events) {
-      this.#cancel()
+      if (name === "data-board") this.#cancel()
       this.#render()
     }
   }
@@ -58,6 +58,7 @@ customElements.define("fizzy-factory", class extends HTMLElement {
   #cancel() {
     clearTimeout(this.#timer)
     this.#gesture?.abort()
+    this.#gesture = null
   }
 
   // A short click still opens the usual board switcher.
@@ -95,6 +96,14 @@ customElements.define("fizzy-factory", class extends HTMLElement {
     const label = document.createElement("span")
     label.dataset.name = this.parentElement.querySelector(".fz-switcher > span, .overflow-ellipsis")?.textContent || "Fizzy"
     label.textContent = "Golden Ticket"
+    const colors = [ "#69dfba", "#ff7778", "#e499ff", "#ffb747" ]
+    for (let index = 0; index < 32; index++) {
+      const candy = document.createElement("i")
+      candy.style.setProperty("--angle", `${index * 137.5}deg`)
+      candy.style.setProperty("--distance", `-${38 + index % 7 * 5}em`)
+      candy.style.setProperty("--sweet", colors[index % colors.length])
+      pass.append(candy)
+    }
     pass.append(label)
     pass.addEventListener("animationend", event => {
       if (event.animationName === "factory-reveal") pass.remove()
@@ -105,15 +114,21 @@ customElements.define("fizzy-factory", class extends HTMLElement {
   #render() {
     const active = Boolean(this.dataset.board) && this.constructor.#board === this.dataset.board
     this.toggleAttribute("active", active)
-    this.replaceChildren()
-    if (active) {
-      const exit = document.createElement("button")
-      exit.type = "button"
-      exit.title = "Exit candy factory"
-      exit.setAttribute("aria-label", exit.title)
-      exit.textContent = "×"
-      exit.addEventListener("click", () => this.#toggle())
-      this.append(exit)
+    if (!active && !this.hasAttribute("data-count")) return this.replaceChildren()
+
+    // Inline chat already shows a card count. Give it a tap target without adding a toolbar item.
+    let button = this.querySelector("button")
+    if (!button) {
+      button = document.createElement("button")
+      button.type = "button"
+      button.dataset.key = "factory"
+      button.addEventListener("click", () => this.#toggle())
+      this.append(button)
     }
+    button.title = active ? "Exit candy factory" : "Enter candy factory"
+    const unit = this.dataset.count === "1" ? "card" : "cards"
+    button.setAttribute("aria-label", active ? button.title : `${this.dataset.count} ${unit}, enter candy factory`)
+    button.textContent = active ? "×" : this.dataset.count
+    if (!active) this.querySelector(".factory-pass")?.remove()
   }
 })

@@ -1,9 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" id="running" viewBox="0 -22 800 201" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" id="running" viewBox="0 -22 800 223" fill="none">
   <style>
     :target .wheel { animation: turning 24s linear infinite; }
     :target .bubble { animation: bubble 6s infinite ease-out; }
     :target .later { animation-delay: -3s; }
     :target .flow { animation: rolling 6s linear infinite; }
+    :target .train { animation: ride 24s linear infinite; }
+    :target .wheelset { animation: turning 1.5s linear infinite; }
+    :target .glint { animation: twinkle 3.4s ease-in-out infinite alternate; }
+    @keyframes ride { to { transform: translateX(800px); } }
+    @keyframes twinkle { from { opacity: .22; } to { opacity: 1; } }
     @keyframes turning { to { transform: rotate(360deg); } }
     @keyframes rolling { to { stroke-dashoffset: -80; } }
     @keyframes bubble {
@@ -97,6 +102,33 @@
     </g>
     <path id="star" fill="#ffe19a" d="M0-9Q1-1 7 0 1 1 0 9-1 1-7 0-1-1 0-9"/>
     <path id="pipe" d="M0 136h121q18 0 18-18V94q0-17 17-17h57M573 113h109q21 0 21-21V80q0-12 12-12t12 12v44q0 12 12 12h61"/>
+    <g id="axle">
+      <g class="wheelset">
+        <circle r="7" fill="#371538" stroke="#ffca65" stroke-width="2"/>
+        <path d="M-6 0H6M0-6V6M-4-4l8 8M4-4l-8 8" stroke="#ed9864" stroke-width="1.4"/>
+        <circle r="2" fill="#fff2bd"/>
+      </g>
+    </g>
+    <g id="wagon">
+      <use href="#candies" transform="translate(23 -21) scale(.7)"/>
+      <rect x="1" y="-19" width="44" height="15" rx="5" fill="#921f50" stroke="#35102c" stroke-width="2"/>
+      <path stroke="url(#brass)" stroke-width="4" d="M1-19h44v.1M1-6h44v.1"/>
+      <path stroke="#ffb351" stroke-width="2" d="M1-18h44M6-7h34M16-16v7M30-16v7"/>
+      <use href="#axle" x="10"/><use href="#axle" x="36"/>
+    </g>
+    <g id="express">
+      <path d="M3-6h182" stroke="#311226" stroke-width="7"/>
+      <use href="#wagon"/><use href="#wagon" x="53"/>
+      <path d="M107-7v-32h36v13h31q11 0 11 12v9h-78Z" fill="#702c88" stroke="#321335" stroke-width="3"/>
+      <rect x="102" y="-43" width="45" height="7" rx="3" fill="url(#brass)" stroke="#3c1231"/>
+      <path d="M114-16v-9a6 6 0 0 1 12 0v9Zm16 0v-10a4 4 0 0 1 8 0v10Z" fill="#ffdc75"/>
+      <path fill="url(#brass)" stroke="#32122a" stroke-width="1.6" d="M166-25l-5-18h19l-5 18Z"/>
+      <path stroke="#ffd67b" stroke-width="3" d="M150-25v17m22-17v17m-67 0h84"/>
+      <path fill="#ad3544" stroke="#5d1d39" d="M183-8l13 14h-14Z"/>
+      <circle cx="185" cy="-18" r="5" fill="#fffcc8" stroke="#eea44b" stroke-width="2"/>
+      <use href="#axle" transform="translate(121 -3) scale(1.4)"/><use href="#axle" x="150"/><use href="#axle" x="171"/>
+      <use href="#bubbles" transform="translate(168 -50) rotate(-34) scale(1.45)"/>
+    </g>
   </defs>
   <use href="#bubbles" x="286" y="27"/><use href="#bubbles" x="500" y="13"/>
   <use href="#bubbles" x="536" y="33"/><use href="#bubbles" x="236" y="51"/>
@@ -104,8 +136,8 @@
     <path stroke-width="7" d="M286 35c-2-18 28-5 32-19S343 7 351 4M501 19q-5-12-29-10"/>
     <path stroke-width="4" d="M536 42q-1-19 27-20t31-13M236 59q0-14-16-14t-24-10"/>
   </g>
-  <use href="#star" x="83" y="82"/><use href="#star" x="162" y="29"/><use href="#star" x="337" y="45"/>
-  <use href="#star" x="588" y="39"/><use href="#star" x="659" y="58"/><use href="#star" x="762" y="87"/>
+  <g class="glint"><use href="#star" x="83" y="82"/><use href="#star" x="162" y="29"/><use href="#star" x="337" y="45"/>
+  <use href="#star" x="588" y="39"/><use href="#star" x="659" y="58"/><use href="#star" x="762" y="87"/></g>
   <use href="#stack" x="224" y="63"/><use href="#stack" x="274" y="40"/><use href="#stack" x="489" y="25"/><use href="#stack" x="524" y="46"/>
   <use href="#pipe" stroke="#562537" stroke-width="15"/><use href="#pipe" stroke="#d58943" stroke-width="10"/>
   <use href="#pipe" stroke="#ffdd82" stroke-width="3" transform="translate(0 -2)"/>
@@ -135,4 +167,13 @@
   <path class="flow" stroke="#ffc27e" stroke-linecap="round" stroke-width="2" stroke-dasharray="19 5 3 53"
     d="M0 154q20-5 40 0t40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0"/>
   <path class="flow" d="M0 169h800" stroke="#bb6039" stroke-dasharray="8 40 28 4" stroke-linecap="round" stroke-width="2"/>
+  <path d="M0 175h800v26H0Z" fill="url(#chocolate)"/>
+  <path d="M0 177h800" stroke="#301220" stroke-width="6"/>
+  <path d="M0 175h800" stroke="#ffd381" stroke-width="2"/>
+  <path class="flow" d="M0 188q20-5 40 0t40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0" stroke="#f39958" stroke-dasharray="18 42 15 5" stroke-linecap="round" stroke-width="2"/>
+  <g transform="translate(215 166)">
+    <g class="train">
+      <use href="#express" x="-800"/><use href="#express"/>
+    </g>
+  </g>
 </svg>

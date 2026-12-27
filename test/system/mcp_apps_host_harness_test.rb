@@ -247,6 +247,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     JS
     within_frame("mcp-app-frame") do
       assert_selector ".fz-result", count: 5
+      assert_selector "fizzy-factory[data-count] button", text: "8"
       click_button "Show 3 more"
       assert_selector ".fz-result", count: 8
       click_button "Open board"
@@ -436,17 +437,33 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     assert_empty page.evaluate_script("window.__actions")
   end
 
-  test "a title hold unwraps a read-only board and keeps the factory through display changes" do
+  test "the inline count and title hold open the factory across read-only board redraws" do
     boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
     push_board_show_to_host(board_id: @board.id)
 
     within_frame("mcp-app-frame") do
       assert_selector ".fz-result"
       assert_no_selector "fizzy-factory[active]", visible: :all
+      count = find("fizzy-factory[data-count] button")
+      assert_match(/\A\d+\+?\z/, count.text)
+      count.click
+      assert_selector "fizzy-factory[active] button"
+      find("fizzy-factory button").click
+      assert_no_selector "fizzy-factory[active]", visible: :all
+
       find(".fz-title").execute_script(<<~JS)
         this.dispatchEvent(new PointerEvent("pointerdown", { isPrimary: true, pointerId: 1, button: 0, bubbles: true }))
       JS
-      assert_selector "fizzy-factory[active] button"
+    end
+
+    # The host can redraw the board before the long press completes.
+    page.execute_script(<<~JS)
+      window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
+        params: { theme: "dark" } }, "*")
+    JS
+
+    within_frame("mcp-app-frame") do
+      assert_selector "html[data-theme='dark'] fizzy-factory[active] button"
       click_button "Open board"
       assert_selector ".card-columns" do |columns|
         columns.evaluate_script("getComputedStyle(this).backgroundImage.includes('data:image/svg+xml;base64,')")
