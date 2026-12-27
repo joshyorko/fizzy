@@ -10,6 +10,21 @@ class My::MenusControllerTest < ActionDispatch::IntegrationTest
   test "show" do
     get my_menu_path
     assert_response :success
+    assert_select ".nav__header-title strong", text: @account.name
+    assert_select ".nav__header-title a[href=?]", user_path(@user), text: @user.name
+    assert_select "details[data-nav-section-expander-key-value=accounts]", count: 0
+  end
+
+  test "accounts come before boards with the active account checked" do
+    other = accounts(:initech)
+    other.users.create!(name: "Other profile", identity: @user.identity, role: "member", verified_at: Time.current)
+
+    get my_menu_path
+    assert_select ".nav__scroll-container details:first-of-type[data-nav-section-expander-key-value=accounts]" do
+      assert_select "li[aria-checked=true] a", text: @account.name
+      assert_select "li[aria-checked=false] a", text: other.name
+    end
+    assert_select ".nav__header-title a", text: @user.name
   end
 
   test "etag invalidates when filters change" do
