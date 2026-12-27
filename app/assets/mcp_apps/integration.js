@@ -1,6 +1,6 @@
 "use strict";
 
-function createFizzyIntegration({ state, root, el, render, sendRequest, callTool, applyToolResult, clearAccountData }) {
+function createFizzyIntegration({ state, root, el, icon, render, sendRequest, callTool, applyToolResult, clearAccountData }) {
 
   let capabilities = {};
   let accounts = [];
@@ -68,7 +68,7 @@ function createFizzyIntegration({ state, root, el, render, sendRequest, callTool
 
     const saved = host().widgetState?.fizzy;
     const previous = saved && accounts.some(a => a.id === saved.accountId) ? saved : null;
-    const accountId = previous?.accountId || payload.values.account_id;
+    const accountId = previous?.accountId || payload.values.account_id || (accounts.length === 1 ? accounts[0].id : null);
     if (!accounts.some(a => a.id === accountId)) return;
     await chooseAccount(accountId);
     if (state.accountId !== accountId) return;
@@ -114,6 +114,13 @@ function createFizzyIntegration({ state, root, el, render, sendRequest, callTool
     const version = ++generation;
     state.contextVersion++;
     state.selectedCard = null;
+    state.composer = null;
+    state.editingId = null;
+    state.listLimit = 5;
+    if (!restoring) {
+      state.filterQuery = "";
+      state.filterStatus = "all";
+    }
     state.cards = [];
     state.board = null;
     state.view = "picker";
@@ -187,19 +194,51 @@ function createFizzyIntegration({ state, root, el, render, sendRequest, callTool
   }
 
   function header(actions) {
-    if (accounts.length && state.view !== "picker") actions.append(button("Switch board", () => {
-      state.view = "picker";
-      render();
-    }));
+    if (accounts.length && state.view !== "picker") {
+      const change = button("Switch board", () => { state.view = "picker"; state.banner = null; render(); });
+      change.title = "Switch board";
+      change.classList.add("fz-switch");
+      change.prepend(icon("grid"));
+      actions.prepend(change);
+    }
     if (selected.size) actions.append(button("Clear selection (" + selected.size + ")", () => updateContext(new Map())));
   }
 
   function renderWorkspace() {
     if (state.view === "picker") {
       const panel = el("section", "fizzy-picker");
-      panel.append(picker("Account", accounts, state.accountId, chooseAccount),
-        picker("Board", boards, state.board?.id, id => id && chooseBoard(id)));
+      const heading = el("div", "fizzy-picker__heading");
+      heading.append(el("h2", null, "Choose a board"));
+      if (accounts.length > 1) heading.append(picker("Account", accounts, state.accountId, chooseAccount));
+      else if (accounts.length) heading.append(el("span", null, accounts[0].name));
+      if (state.board) heading.append(button("Back to board", () => { state.view = "board"; render(); }));
+      panel.append(heading);
+      const choices = el("div", "fizzy-choices");
+      for (const board of boards) {
+        const choice = button("", () => chooseBoard(board.id));
+        choice.classList.add("fizzy-choice");
+        choice.disabled = state.busy;
+        choice.append(icon("board"), el("span", null, board.name), icon(state.board?.id === board.id ? "check" : "arrow-right"));
+        choices.append(choice);
+      }
+      if (boards.length > 6) {
+        const search = el("input", "fizzy-search");
+        search.type = "search";
+        search.placeholder = "Find a board";
+        search.setAttribute("aria-label", "Find a board");
+        const empty = el("p", "fizzy-empty", "No matching boards");
+        empty.hidden = true;
+        search.addEventListener("input", () => {
+          const query = search.value.trim().toLowerCase();
+          for (const choice of choices.children) choice.hidden = !choice.textContent.toLowerCase().includes(query);
+          empty.hidden = !!choices.querySelector("button:not([hidden])");
+        });
+        panel.append(search, empty);
+      }
+      panel.append(choices);
       if (!accounts.length) panel.append(el("p", null, "No active accounts available."));
+      else if (state.busy) panel.append(el("p", "fizzy-empty", "Loading…"));
+      else if (state.accountId && !boards.length && !state.banner) panel.append(el("p", "fizzy-empty", "No accessible boards."));
       root.append(panel);
     }
     if (review) {
@@ -259,6 +298,11 @@ function createFizzyIntegration({ state, root, el, render, sendRequest, callTool
       return updateContext(next);
     });
     toggle.setAttribute("aria-pressed", String(checked));
+    const name = toggle.textContent;
+    toggle.setAttribute("aria-label", name);
+    toggle.title = name + (checked ? " from chat" : " to chat");
+    toggle.classList.add("fizzy-attach");
+    toggle.replaceChildren(icon(checked ? "check" : "attachment"));
     container.append(toggle);
   }
 
@@ -289,7 +333,9 @@ function createFizzyIntegration({ state, root, el, render, sendRequest, callTool
         try {
           await host().requestModal({ params: { account_id: state.accountId, card_id: card.id } });
         } catch {
-          detail.querySelector(".fizzy-editor")?.focus();
+          state.editingId = card.id;
+          render();
+          root.querySelector(".fizzy-detail .fizzy-editor")?.focus();
         }
       }));
     }
@@ -324,7 +370,7 @@ function createFizzyIntegration({ state, root, el, render, sendRequest, callTool
         file: { file_id: file.fileId, download_url: downloadUrl, file_name: file.fileName, mime_type: file.mimeType }
       });
       if (upload?.embed && generation === version) {
-        state.descriptionDraftByCard.set(card.id, (state.descriptionDraftByCard.get(card.id) ?? editor.value) + "\n" + upload.embed);
+        state.descriptionDraftByCard.set(card.id, (state.descriptionDraftByCard.get(card.id) ?? editor.value()) + "\n" + upload.embed);
         state.banner = { kind: "ok", text: "Attachment ready. Save the description to attach it." };
         render();
       }

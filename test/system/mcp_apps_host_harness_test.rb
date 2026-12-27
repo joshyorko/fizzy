@@ -39,13 +39,18 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
     push_card_show_to_host(card_id: @card.id)
     within_frame("mcp-app-frame") do
-      click_button "Fullscreen"
-      editor = find("textarea[aria-label='Edit card description HTML']")
-      assert_includes editor.value, "action-text-attachment"
-      editor.fill_in(with: editor.value.sub("Keep this attachment", "Keep this attachment and edit text"))
+      find("button[aria-label='Fullscreen']").click
+      assert_no_selector ".fizzy-editor, .fizzy-upload-preview", visible: :all
+      click_button "Edit description"
+      editor = find("[role='textbox'][aria-label='Edit card description']")
+      assert_selector ".fz-file", count: 1
+      assert_no_selector ".fizzy-upload-preview", visible: :all
+      assert_no_match(/action-text-attachment|sgid|active_storage/, editor.evaluate_script("this.innerHTML"))
+      editor.send_keys([ :control, "a" ], "Keep this attachment and edit text")
       click_button "Save description"
       assert_text "Description saved"
-      find("input[type='file']").set(file_fixture("moon.jpg").to_s)
+      click_button "Edit description"
+      find("input[type='file']", visible: :all).set(file_fixture("moon.jpg").to_s)
       assert_text "Attachment uploaded and added to the draft."
       assert_selector "img.fizzy-upload-preview" do |image|
         image.evaluate_script("this.complete && this.naturalWidth > 0")
@@ -87,7 +92,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     within_frame("mcp-app-frame") do
       assert_text @board.name
       assert_text @card.title
-      assert_button "Fullscreen"
+      assert_selector "button[aria-label='Fullscreen']"
 
       # Filter cards and select our card
       find("input[aria-label='Filter cards']").click.send_keys(@card.title)
@@ -109,7 +114,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Step completed"
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").checked?
 
-      click_button "Fullscreen"
+      find("button[aria-label='Fullscreen']").click
       assert_selector ".fizzy-lane .fizzy-card-item[data-card-id='#{@card.id}']"
       page.execute_script(<<~JS, @card.id)
         const cardId = arguments[0];
@@ -128,16 +133,18 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       click_button "Move"
       assert_text "Moved ##{@card.number} to Done"
 
-      assert_button "Exit fullscreen"
+      assert_selector "button[aria-label='Exit fullscreen']"
       assert_selector ".fizzy-kanban"
       assert_selector ".fizzy-lane", minimum: 1
 
-      within all(".fizzy-lane").first do
-        fill_in "New card title", with: "Widget inline card"
-        click_button "Add card"
-      end
+      assert_no_selector ".fizzy-create-form"
+      first(".fizzy-lane", text: "Add card").click_button "Add card"
+      assert_selector ".fizzy-create-form", count: 1
+      fill_in "New card title", with: "Widget inline card"
+      find(".fizzy-create-form").click_button "Add card"
       assert_text "Created #"
-      find("textarea[aria-label='Edit card description HTML']").fill_in(with: "<p>Created from the fullscreen widget</p>")
+      click_button "Edit description"
+      find("[aria-label='Edit card description']").send_keys("Created from the fullscreen widget")
       click_button "Save description"
       assert_text "Description saved"
       assert_text "Created from the fullscreen widget"
@@ -189,11 +196,45 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_selector ".fizzy-detail__title", text: @card.title
       assert_text "Read-only"
       assert_text "Write scope required"
-      assert_no_button "Fullscreen"
+      assert_no_selector "button[aria-label='Fullscreen']"
       assert find("select[aria-label='Move card to column']").disabled?
       assert find("button", text: "Move").disabled?
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
       assert_no_selector "[draggable=true], .fizzy-file-input, .fizzy-editor"
+    end
+  end
+
+  test "chat limits initial cards and the fullscreen toolbar never consumes a column" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script(<<~JS, @board.id)
+      const board = { id: arguments[0], name: "Test board" };
+      const cards = Array.from({ length: 8 }, (_, i) => ({
+        id: String(i), number: 100 + i, title: "Sample " + i, status: "Done", board
+      }));
+      window.__appFrame.contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result",
+        params: { structuredContent: { cards }, _meta: { "fizzy/capabilities": { write: true } } }
+      }, "*");
+    JS
+    within_frame("mcp-app-frame") do
+      assert_selector ".fz-row", count: 5
+      assert_no_selector ".fizzy-create-form"
+      click_button "Show more (3)"
+      assert_selector ".fz-row", count: 8
+      find("button[aria-label='Fullscreen']").click
+      assert_selector ".fizzy-board-toolbar + .fizzy-kanban .fz-tile", count: 8
+      assert_no_selector ".fizzy-create-form"
+    end
+    [ 360, 768, 1250, 1560 ].each do |width|
+      page.execute_script("window.__appFrame.style.width = arguments[0] + 'px'", width)
+      within_frame("mcp-app-frame") do
+        assert_selector ".fizzy-kanban" do |board|
+          board.evaluate_script("this.scrollWidth <= this.clientWidth && document.documentElement.scrollWidth <= window.innerWidth")
+        end
+        assert_selector ".fz-tile .card__header", count: 8 do |header|
+          header.evaluate_script("this.getBoundingClientRect().top >= this.parentElement.getBoundingClientRect().top - 1")
+        end
+      end
     end
   end
 
@@ -202,7 +243,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     push_board_show_to_host(board_id: @board.id)
 
     within_frame("mcp-app-frame") do
-      click_button "Fullscreen"
+      find("button[aria-label='Fullscreen']").click
       assert_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
     end
     page.execute_script("window.__failToolName = 'move_card'")
@@ -238,10 +279,14 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
         window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: rpc.result }, "*"));
     JS
     within_frame("mcp-app-frame") do
-      select @board.account.name, from: "Account"
-      select @board.name, from: "Board"
+      assert_selector ".fizzy-picker"
+      select @board.account.name, from: "Account" if has_select?("Account", wait: 0)
+      click_button @board.name, exact: true
       assert_text @card.title
-      click_button "Attach ##{@card.number}", exact: true
+      assert_no_selector ".fizzy-create-form"
+      assert_selector ".fz-row .fizzy-attach", minimum: 1
+      assert_no_text "Attach ##{@card.number}"
+      find("button[aria-label='Attach ##{@card.number}']").click
       assert_button "Clear selection (1)"
       find(".fizzy-card-item[data-card-id='#{@card.id}']").click
       click_button "Break into steps"
@@ -279,7 +324,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     push_card_show_to_host(card_id: @card.id)
     within_frame("mcp-app-frame") do
       click_button "Open card editor"
-      assert_selector "textarea.fizzy-editor:focus"
+      assert_selector ".fizzy-editor:focus"
       click_button "Choose from Library"
       assert_button "Attach library.jpg"
       assert_empty @card.reload.description.embeds

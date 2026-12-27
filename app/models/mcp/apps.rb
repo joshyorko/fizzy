@@ -79,7 +79,7 @@ class Mcp::Apps
         {
           contents: [
             {
-              uri: BOARD_APP_URI,
+              uri: uri,
               mimeType: MIME_TYPE,
               text: board_app_html,
               _meta: uri == LAUNCH_URI ? UI_RESOURCE_META.deep_merge("openai/ui" => { preferredDisplayMode: "fullscreen" }) : UI_RESOURCE_META
@@ -101,7 +101,7 @@ class Mcp::Apps
 
     private
       def build_board_app_html
-        css = read_asset("board_app.css").gsub("</style", "<\\/style")
+        css = board_styles.gsub("</style", "<\\/style")
         js = [ "integration.js", "board_app.js" ].map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
 
         <<~HTML
@@ -126,6 +126,19 @@ class Mcp::Apps
           </body>
           </html>
         HTML
+      end
+
+      # Keep the sandbox self-contained while using Fizzy's own palette, cards and icons.
+      def board_styles
+        assets = ASSETS_DIR.parent
+        styles = %w[ _global.css cards.css ].map { |file| assets.join("stylesheets", file).read }
+        icons = %w[ board refresh search add check-circle attachment expand collapse arrow-right close grid menu-dots-horizontal check ]
+        icons.each do |name|
+          svg = Base64.strict_encode64(assets.join("images", "#{name}.svg").binread)
+          styles << %(.fz-icon--#{name} { --icon: url("data:image/svg+xml;base64,#{svg}"); })
+        end
+        styles << read_asset("board_app.css")
+        styles.join("\n")
       end
 
       def read_asset(filename)

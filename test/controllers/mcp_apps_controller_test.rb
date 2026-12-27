@@ -132,6 +132,18 @@ class McpAppsControllerTest < ActionDispatch::IntegrationTest
     ENV["FIZZY_MCP_READ_ONLY"] = previous
   end
 
+  test "the workspace returns its own fullscreen resource with bundled Fizzy assets" do
+    post_modern "resources/read", params: { uri: Mcp::Apps::LAUNCH_URI }, token: @write_token, ui: true
+    assert_response :success
+
+    content = response.parsed_body.dig("result", "contents", 0)
+    assert_equal Mcp::Apps::LAUNCH_URI, content["uri"]
+    assert_equal "fullscreen", content.dig("_meta", "openai/ui", "preferredDisplayMode")
+    assert_equal [], content.dig("_meta", "ui", "csp", "resourceDomains")
+    assert_includes content["text"], ".card__board"
+    assert_includes content["text"], "data:image/svg+xml;base64,"
+  end
+
   test "unknown ui resource uri fails cleanly on modern and legacy protocols" do
     post_modern "resources/read", params: { uri: "ui://fizzy/does-not-exist" }, token: @write_token, ui: true
     assert_response :success
