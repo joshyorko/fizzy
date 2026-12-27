@@ -30,32 +30,73 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
-  test "fullscreen attachment editor preserves existing Action Text embeds and uploads a new file" do
+  test "editing keeps everything the editor can't show and uploads a new file" do
     Current.with(account: accounts(:"37s"), user: users(:david)) do
       blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "moon.jpg", content_type: "image/jpeg")
-      @card.update!(description: %(<p>Keep this attachment</p><action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
+      @card.update!(description: <<~HTML.squish)
+        <p>Keep this <mark style="background-color: var(--highlight-bg-1);">highlight</mark></p>
+        <pre data-language="ruby">puts 1</pre>
+        <table><tbody><tr><th><p>Berth</p></th></tr><tr><td><p>North</p></td></tr></tbody></table>
+        <p>Ask <action-text-attachment sgid="#{users(:jz).attachable_sgid}" content-type="application/vnd.actiontext.mention"></action-text-attachment></p>
+        <action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>
+      HTML
     end
 
     boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
     push_card_show_to_host(card_id: @card.id)
     within_frame("mcp-app-frame") do
-      click_button "Fullscreen"
-      editor = find("textarea[aria-label='Edit card description HTML']")
-      assert_includes editor.value, "action-text-attachment"
-      editor.fill_in(with: editor.value.sub("Keep this attachment", "Keep this attachment and edit text"))
-      click_button "Save description"
-      assert_text "Description saved"
-      find("input[type='file']").set(file_fixture("moon.jpg").to_s)
-      assert_text "Attachment uploaded and added to the draft."
-      assert_selector "img.fizzy-upload-preview" do |image|
+      find("button[aria-label='Fullscreen']").click
+      assert_selector ".fz-overlay .fizzy-richtext table", text: "North"
+      assert_no_selector ".fizzy-editor", visible: :all
+      click_button "Edit"
+
+      editor = find("[role='textbox'][aria-label='Edit card description']")
+      assert_selector ".fz-chip", text: "moon.jpg"
+      assert_no_match(/action-text-attachment|sgid|active_storage/, editor.evaluate_script("this.innerHTML"))
+      editor.send_keys([ :control, :home ], "Edited. ")
+      click_button "Save changes"
+      assert_text "Saved"
+
+      click_button "Edit"
+      find("input[type='file']", visible: :all).set(file_fixture("moon.jpg").to_s)
+      assert_text "Attachment ready"
+      assert_selector ".fz-chip img", minimum: 1 do |image|
         image.evaluate_script("this.complete && this.naturalWidth > 0")
       end
-      click_button "Save description"
-      assert_text "Description saved"
+      click_button "Save changes"
+      assert_text "Saved"
     end
 
-    assert_equal 2, @card.reload.description.embeds.blobs.count
-    assert_includes @card.description.to_plain_text, "Keep this attachment and edit text"
+    html = @card.reload.description.body.to_html
+    assert_equal 2, @card.description.embeds.blobs.count
+    assert_includes html, "Edited. Keep this"
+    assert_includes html, %(<mark style="background-color: var(--highlight-bg-1);">highlight</mark>)
+    assert_includes html, %(<pre data-language="ruby">)
+    assert_includes html, "<table><tbody><tr><th><p>Berth</p></th></tr><tr><td><p>North</p></td></tr></tbody></table>"
+    assert_includes html, users(:jz).attachable_sgid
+  end
+
+  test "typing over the whole description keeps its files and writes paragraphs" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "moon.jpg", content_type: "image/jpeg")
+      @card.update!(description: %(<p>Old text</p><action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
+    end
+
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Edit"
+      find("[aria-label='Edit card title']").set("Renamed in the widget")
+      editor = find("[aria-label='Edit card description']")
+      editor.click
+      editor.send_keys([ :control, "a" ], "One", :enter, "Two")
+      click_button "Save changes"
+      assert_selector ".fizzy-detail__title", text: "Renamed in the widget"
+    end
+
+    assert_equal "Renamed in the widget", @card.reload.title
+    assert_equal 1, @card.description.embeds.blobs.count
+    assert_includes @card.description.body.to_html, "<p>One</p><p>Two</p>"
   end
 
   test "ChatGPT globals can supply the initial card without a tool result notification" do
@@ -87,7 +128,8 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     within_frame("mcp-app-frame") do
       assert_text @board.name
       assert_text @card.title
-      assert_button "Fullscreen"
+      assert_no_selector ".fz-composer"
+      click_button "Open board"
 
       # Filter cards and select our card
       find("input[aria-label='Filter cards']").click.send_keys(@card.title)
@@ -106,10 +148,10 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_not checkbox.checked?
       checkbox.click
 
-      assert_text "Step completed"
-      assert find("input[type='checkbox'][data-step-id='#{@step.id}']").checked?
+      assert_selector "[aria-busy='false'] input[type='checkbox'][data-step-id='#{@step.id}']:checked"
 
-      click_button "Fullscreen"
+      find("button[aria-label='Close card']").click
+      assert_no_selector ".fz-overlay"
       assert_selector ".fizzy-lane .fizzy-card-item[data-card-id='#{@card.id}']"
       page.execute_script(<<~JS, @card.id)
         const cardId = arguments[0];
@@ -124,25 +166,23 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Moved ##{@card.number} to"
 
       # Move card to Done via live /mcp tools/call through host bridge
-      select "Done", from: "fizzy-move-select"
-      click_button "Move"
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+      within(".fz-stages") { click_button "Done" }
       assert_text "Moved ##{@card.number} to Done"
+      assert_selector ".card__closed", text: /done/i
+      find("button[aria-label='Close card']").click
 
-      assert_button "Exit fullscreen"
-      assert_selector ".fizzy-kanban"
-      assert_selector ".fizzy-lane", minimum: 1
-
-      within all(".fizzy-lane").first do
-        fill_in "New card title", with: "Widget inline card"
-        click_button "Add card"
-      end
-      assert_text "Created #"
-      find("textarea[aria-label='Edit card description HTML']").fill_in(with: "<p>Created from the fullscreen widget</p>")
-      click_button "Save description"
-      assert_text "Description saved"
-      assert_text "Created from the fullscreen widget"
+      assert_selector "button[aria-label='Exit fullscreen']"
+      find("input[aria-label='Filter cards']").set("")
+      click_button "Add a card"
+      find("[aria-label='New card title']").set("Widget inline card")
+      find("[aria-label='New card description']").send_keys("Created from the <fullscreen> widget")
+      find(".fz-composer").click_button "Add card"
+      assert_text "Added #"
+      assert_selector ".cards--maybe .fizzy-card-item", text: "Widget inline card"
     end
 
+    assert_equal "Created from the <fullscreen> widget", @board.cards.find_by!(title: "Widget inline card").description.to_plain_text
     assert @step.reload.completed?
     assert @card.reload.closed?
 
@@ -173,7 +213,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
 
     within_frame("mcp-app-frame") do
       assert_no_text "SPOOFED CARD"
-      assert_text @card.title
+      assert_text @board.name
     end
   end
 
@@ -188,12 +228,38 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     within_frame("mcp-app-frame") do
       assert_selector ".fizzy-detail__title", text: @card.title
       assert_text "Read-only"
-      assert_text "Write scope required"
-      assert_no_button "Fullscreen"
-      assert find("select[aria-label='Move card to column']").disabled?
-      assert find("button", text: "Move").disabled?
+      assert_no_selector "button[aria-label='Fullscreen']"
+      assert_no_button "Edit"
+      assert_selector ".fz-stages button:disabled", minimum: 3
+      assert_no_selector ".fz-stages button:enabled"
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
-      assert_no_selector "[draggable=true], .fizzy-file-input, .fizzy-editor"
+      assert_no_selector "[draggable=true], .fizzy-file-input, .fizzy-editor", visible: :all
+    end
+  end
+
+  test "chat stays compact and every width fits without sideways page scrolling" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script(<<~JS, @board.id)
+      const board = { id: arguments[0], name: "Test board" };
+      const cards = Array.from({ length: 8 }, (_, i) => ({ id: String(i), number: 100 + i, title: "Sample " + i, status: "Done", board }));
+      window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result",
+        params: { structuredContent: { cards }, _meta: { "fizzy/capabilities": { write: true } } } }, "*");
+    JS
+    within_frame("mcp-app-frame") do
+      assert_selector ".fz-result", count: 5
+      click_button "Show 3 more"
+      assert_selector ".fz-result", count: 8
+      click_button "Open board"
+      assert_selector ".cards--closed.is-expanded .fizzy-card-item", count: 8
+      assert_selector ".cards--on-deck.is-collapsed", text: /not now/i
+    end
+    [ 360, 768, 1250, 1560 ].each do |width|
+      page.execute_script("window.__appFrame.style.width = arguments[0] + 'px'", width)
+      within_frame("mcp-app-frame") do
+        assert_selector ".fizzy-kanban" do |board|
+          board.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+        end
+      end
     end
   end
 
@@ -202,16 +268,16 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     push_board_show_to_host(board_id: @board.id)
 
     within_frame("mcp-app-frame") do
-      click_button "Fullscreen"
-      assert_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+      click_button "Open board"
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+      assert_selector "[aria-busy='false'] .fz-stages button:enabled", minimum: 3
     end
     page.execute_script("window.__failToolName = 'move_card'")
     within_frame("mcp-app-frame") do
       source_column_id = @card.column_id
-      destination = all(".fizzy-lane").find { |lane| lane["data-column-id"] != source_column_id }
-      move_select = destination.find("select")
-      move_select.find("option[value='#{@card.id}']").select_option
+      within(".fz-stages") { click_button "Done" }
       assert_text "Synthetic move failure"
+      find("button[aria-label='Close card']").click
       assert_equal source_column_id, find(".fizzy-card-item[data-card-id='#{@card.id}']").ancestor(".fizzy-lane")["data-column-id"]
     end
 
@@ -238,12 +304,14 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
         window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: rpc.result }, "*"));
     JS
     within_frame("mcp-app-frame") do
-      select @board.account.name, from: "Account"
-      select @board.name, from: "Board"
+      # With one account and one board there is nothing to choose, so the board opens by itself.
       assert_text @card.title
-      click_button "Attach ##{@card.number}", exact: true
-      assert_button "Clear selection (1)"
-      find(".fizzy-card-item[data-card-id='#{@card.id}']").click
+      click_button "Switch board"
+      find(".fizzy-picker").click_button @board.name
+      assert_text @card.title
+      find("button[aria-label='Add ##{@card.number} to chat']").click
+      assert_text "1 card in this chat"
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
       click_button "Break into steps"
       assert_selector "textarea[aria-label='Review draft']"
       click_button "Draft in new chat"
@@ -258,7 +326,11 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
         params: { "openai/modelContext": null } }, "*");
     JS
-    within_frame("mcp-app-frame") { assert_no_button "Clear selection (1)" }
+    within_frame("mcp-app-frame") do
+      assert_button "Add to chat"
+      find("button", text: @board.name).click
+      assert_no_button "Clear selection"
+    end
   end
 
   test "Library attachment is explicit, modal rejection falls back and state omits private data" do
@@ -278,15 +350,15 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
     push_card_show_to_host(card_id: @card.id)
     within_frame("mcp-app-frame") do
-      click_button "Open card editor"
-      assert_selector "textarea.fizzy-editor:focus"
+      find("button[aria-label='Open card editor']").click
+      assert_selector ".fizzy-editor:focus"
       click_button "Choose from Library"
       assert_button "Attach library.jpg"
       assert_empty @card.reload.description.embeds
       click_button "Attach library.jpg"
       assert_text "Attachment ready"
-      click_button "Save description"
-      assert_text "Description saved"
+      click_button "Save changes"
+      assert_text "Saved"
       assert_equal [ "library.jpg" ], @card.reload.description.embeds.blobs.map { it.filename.to_s }
       saved = page.evaluate_script("window.savedState")
       assert_equal @card.id, saved.dig("fizzy", "cardId")
@@ -309,7 +381,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     page.execute_script(launch)
     within_frame("mcp-app-frame") do
       assert_selector ".fizzy-detail__title", text: @card.title
-      click_button "Back to cards"
+      find("button", text: @board.name).click
       assert_selector "input[name='filter']" do |input|
         input.value == "saved"
       end
