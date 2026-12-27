@@ -19,6 +19,15 @@ class Mcp::Apps
   }.freeze
 
   ASSETS_DIR = Rails.root.join("app/assets/mcp_apps")
+  SCRIPTS = %w[ dom.js rich_text.js integration.js views.js board_app.js ].freeze
+
+  # The sandbox can't load anything, so the widget carries the parts of Fizzy it draws with.
+  FIZZY_STYLESHEETS = %w[
+    _global reset base buttons avatars blank-slates drag_and_drop golden-effect steps cards card-columns
+  ].freeze
+  FIZZY_ICONS = %w[
+    add arrow-left attachment board caret-down check check-circle close collapse comment expand golden-ticket lock maximize refresh search share
+  ].freeze
   INLINE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';"
 
   class << self
@@ -79,7 +88,7 @@ class Mcp::Apps
         {
           contents: [
             {
-              uri: BOARD_APP_URI,
+              uri: uri,
               mimeType: MIME_TYPE,
               text: board_app_html,
               _meta: uri == LAUNCH_URI ? UI_RESOURCE_META.deep_merge("openai/ui" => { preferredDisplayMode: "fullscreen" }) : UI_RESOURCE_META
@@ -101,8 +110,8 @@ class Mcp::Apps
 
     private
       def build_board_app_html
-        css = read_asset("board_app.css").gsub("</style", "<\\/style")
-        js = [ "integration.js", "board_app.js" ].map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
+        css = [ fizzy_styles, fizzy_icons, read_asset("board_app.css") ].join("\n").gsub("</style", "<\\/style")
+        js = SCRIPTS.map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
 
         <<~HTML
           <!DOCTYPE html>
@@ -117,7 +126,7 @@ class Mcp::Apps
             </style>
           </head>
           <body>
-            <div id="app" class="fizzy-app" data-view="loading">
+            <div id="app" class="fizzy-app" data-view="loading" data-avatar-colors="#{User::Avatar::AVATAR_COLORS.join(" ")}">
               <div class="fizzy-empty">Connecting to Fizzy…</div>
             </div>
             <script>
@@ -126,6 +135,20 @@ class Mcp::Apps
           </body>
           </html>
         HTML
+      end
+
+      def fizzy_styles
+        FIZZY_STYLESHEETS.map { |name| app_asset("stylesheets/#{name}.css") }.join("\n").gsub(%r{/\*.*?\*/}m, "").gsub(/^\s*\n/, "")
+      end
+
+      def fizzy_icons
+        FIZZY_ICONS.map do |name|
+          %(.icon--#{name} { --svg: url("data:image/svg+xml;base64,#{Base64.strict_encode64(app_asset("images/#{name}.svg"))}"); })
+        end.join("\n")
+      end
+
+      def app_asset(path)
+        Rails.root.join("app/assets", path).read
       end
 
       def read_asset(filename)
