@@ -1,7 +1,7 @@
 module Mcp::Toolbox::Parity
   def notification_list(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
-      notifications = user.notifications.includes(:creator, :card).order(updated_at: :desc)
+      notifications = visible_notifications(user).includes(:creator, :card).order(updated_at: :desc)
       notifications = notifications.unread if arguments.key?("unread") && boolean_argument(arguments, "unread")
       rows, page, next_page = paginate_relation(notifications, arguments)
       { notifications: rows.map { |notification| notification_hash(account, notification) }, page: page, next_page: next_page }
@@ -18,7 +18,7 @@ module Mcp::Toolbox::Parity
 
   def notification_mark_all_read(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
-      notifications = user.notifications.unread
+      notifications = visible_notifications(user).unread
       updated = notifications.count
       notifications.read_all
       { updated: updated }
@@ -51,7 +51,7 @@ module Mcp::Toolbox::Parity
 
   def tag_create(arguments)
     with_found_card(arguments) do |_account, _user, card|
-      title = normalized_tag_title(required_string_argument(arguments, "title")) || raise(Error.new("title is required", code: -32602))
+      title = normalized_tag_title(required_string_argument(arguments, "title")) || raise(Mcp::Toolbox::Error.new("title is required", code: -32602))
       tag = card.account.tags.find_or_create_by!(title: title)
       card.taggings.find_or_create_by!(tag: tag)
       { tag: tag_hash(tag) }
@@ -60,9 +60,10 @@ module Mcp::Toolbox::Parity
 
   def tag_update(arguments)
     require_confirmation!(arguments)
-    with_account(required_account_identifier(arguments)) do |account, _user|
+    with_account(required_account_identifier(arguments)) do |account, user|
+      raise ActiveRecord::RecordNotFound unless user.admin?
       tag = account.tags.find(required_identifier_argument(arguments, "tag_id"))
-      title = normalized_tag_title(required_string_argument(arguments, "title")) || raise(Error.new("title is required", code: -32602))
+      title = normalized_tag_title(required_string_argument(arguments, "title")) || raise(Mcp::Toolbox::Error.new("title is required", code: -32602))
       tag.update!(title: title)
       { tag: tag_hash(tag) }
     end
@@ -70,7 +71,8 @@ module Mcp::Toolbox::Parity
 
   def tag_delete(arguments)
     require_confirmation!(arguments)
-    with_account(required_account_identifier(arguments)) do |account, _user|
+    with_account(required_account_identifier(arguments)) do |account, user|
+      raise ActiveRecord::RecordNotFound unless user.admin?
       tag = account.tags.unused.find(required_identifier_argument(arguments, "tag_id"))
       tag.destroy!
       { tag: nil }
@@ -84,14 +86,14 @@ module Mcp::Toolbox::Parity
       ensure_board_admin!(user, board)
       member = account.users.active.find(required_identifier_argument(arguments, "user_id"))
       action = required_string_argument(arguments, "access")
-      raise Error.new("access must be grant or revoke", code: -32602) unless action.in?(%w[ grant revoke ])
+      raise Mcp::Toolbox::Error.new("access must be grant or revoke", code: -32602) unless action.in?(%w[ grant revoke ])
 
       if action == "grant"
         involvement = optional_string_argument(arguments, "involvement").presence || "access_only"
-        raise Error.new("involvement must be access_only or watching", code: -32602) unless involvement.in?(%w[ access_only watching ])
+        raise Mcp::Toolbox::Error.new("involvement must be access_only or watching", code: -32602) unless involvement.in?(%w[ access_only watching ])
         board.accesses.find_or_create_by!(user: member).update!(involvement: involvement)
       else
-        raise Error.new("Cannot revoke individual access while all-account access is enabled", code: -32602) if board.all_access?
+        raise Mcp::Toolbox::Error.new("Cannot revoke individual access while all-account access is enabled", code: -32602) if board.all_access?
         board.accesses.find_by(user: member)&.destroy!
         board.clean_inaccessible_data_for(member)
       end
@@ -114,7 +116,7 @@ module Mcp::Toolbox::Parity
         require_confirmation!(arguments)
         attributes[:all_access] = boolean_argument(arguments, "all_access")
       end
-      raise Error.new("No board settings supplied", code: -32602) if attributes.empty?
+      raise Mcp::Toolbox::Error.new("No board settings supplied", code: -32602) if attributes.empty?
       board.update!(attributes)
       { board: board_hash(board), published: board.published? }
     end
@@ -151,15 +153,15 @@ module Mcp::Toolbox::Parity
       attributes = {}
       if arguments.key?("timezone_name")
         timezone_name = required_string_argument(arguments, "timezone_name")
-        raise Error.new("timezone_name must be a valid IANA time zone", code: -32602) unless ActiveSupport::TimeZone[timezone_name]
+        raise Mcp::Toolbox::Error.new("timezone_name must be a valid IANA time zone", code: -32602) unless ActiveSupport::TimeZone[timezone_name]
         attributes[:timezone_name] = timezone_name
       end
       if arguments.key?("bundle_email_frequency")
         frequency = required_string_argument(arguments, "bundle_email_frequency")
-        raise Error.new("Invalid bundle_email_frequency", code: -32602) unless frequency.in?(User::Settings.bundle_email_frequencies.keys)
+        raise Mcp::Toolbox::Error.new("Invalid bundle_email_frequency", code: -32602) unless frequency.in?(User::Settings.bundle_email_frequencies.keys)
         attributes[:bundle_email_frequency] = frequency
       end
-      raise Error.new("No preferences supplied", code: -32602) if attributes.empty?
+      raise Mcp::Toolbox::Error.new("No preferences supplied", code: -32602) if attributes.empty?
       user.settings.update!(attributes)
       preferences_hash(user)
     end
@@ -187,7 +189,7 @@ module Mcp::Toolbox::Parity
       board = user.boards.find(required_identifier_argument(arguments, "board_id"))
       ensure_board_admin!(user, board)
       column = board.columns.find(required_identifier_argument(arguments, "column_id"))
-      raise Error.new("Move or remove the column's cards before deleting it", code: -32602) if column.cards.exists?
+      raise Mcp::Toolbox::Error.new("Move or remove the column's cards before deleting it", code: -32602) if column.cards.exists?
       column.destroy!
       { deleted: true }
     end
@@ -195,16 +197,21 @@ module Mcp::Toolbox::Parity
 
   def card_delete(arguments)
     require_confirmation!(arguments)
-    with_found_card(arguments) do |_account, _user, card|
+    with_locked_card(arguments) do |_account, user, card|
+      raise ActiveRecord::RecordNotFound unless user.can_administer_card?(card)
       card.destroy!
       { deleted: true }
     end
   end
 
   private
+    def visible_notifications(user)
+      user.notifications.where(card_id: user.accessible_cards.published.select(:id))
+    end
+
     def update_notification_read_state(arguments, read:)
       with_account(required_account_identifier(arguments)) do |_account, user|
-        notification = user.notifications.find(required_identifier_argument(arguments, "notification_id"))
+        notification = visible_notifications(user).find(required_identifier_argument(arguments, "notification_id"))
         read ? notification.read : notification.unread
         { updated: 1 }
       end
@@ -219,11 +226,11 @@ module Mcp::Toolbox::Parity
     end
 
     def require_confirmation!(arguments)
-      raise Error.new("Explicit confirmation is required", code: -32602) unless arguments["confirmed"] == true
+      raise Mcp::Toolbox::Error.new("Explicit confirmation is required", code: -32602) unless arguments["confirmed"] == true
     end
 
     def ensure_board_admin!(user, board)
-      raise Forbidden, "Board administration permission required" unless user.can_administer_board?(board)
+      raise Mcp::Toolbox::Forbidden, "Board administration permission required" unless user.can_administer_board?(board)
     end
 
     def notification_hash(account, notification)

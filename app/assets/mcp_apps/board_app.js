@@ -395,7 +395,7 @@
   }
 
   function renderCreateForm(columnId) {
-    const form = el("form", "fizzy-create-form");
+    const form = el("div", "fizzy-create-form");
     const title = el("input", "fizzy-search");
     title.type = "text";
     title.placeholder = "New card title";
@@ -406,12 +406,12 @@
     description.setAttribute("aria-label", "New card description");
     description.disabled = !state.canWrite || state.busy;
     const create = el("button", "fizzy-btn fizzy-btn--primary", "Add card");
-    create.type = "submit";
+    create.type = "button";
     create.disabled = !state.canWrite || state.busy;
     form.append(title, description, create);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      handleCreateCard(title.value, description.value, columnId);
+    create.addEventListener("click", () => handleCreateCard(title.value, description.value, columnId));
+    title.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) create.click();
     });
     return form;
   }

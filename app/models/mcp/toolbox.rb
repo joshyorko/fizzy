@@ -205,6 +205,8 @@ class Mcp::Toolbox
         ActiveModel::Type::Boolean.new.cast(ENV["FIZZY_MCP_READ_ONLY"]) == true
       end
 
+      public :read_only_mode?
+
       def disabled_tool_names
         ENV.fetch("FIZZY_MCP_DISABLED_TOOLS", "").split(",").map(&:strip).reject(&:blank?)
       end
@@ -245,7 +247,7 @@ class Mcp::Toolbox
             readOnlyHint: read_only,
             destructiveHint: destructive,
             idempotentHint: idempotent,
-            openWorldHint: false
+            openWorldHint: name == "board_publish"
           },
           securitySchemes: security_schemes,
           _meta: meta
@@ -894,7 +896,7 @@ class Mcp::Toolbox
   private
     def result(payload)
       meta = {
-        "fizzy/capabilities" => { write: @access_token.write? }
+        "fizzy/capabilities" => { write: @access_token.write? && !self.class.read_only_mode? }
       }
       meta["fizzy/previews"] = @card_previews if @card_previews.present?
       meta["fizzy/context"] = { account_id: @last_account_id } if @last_account_id.present?

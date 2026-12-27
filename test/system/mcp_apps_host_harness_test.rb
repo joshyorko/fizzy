@@ -42,10 +42,10 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       click_button "Fullscreen"
       editor = find("textarea[aria-label='Edit card description HTML']")
       assert_includes editor.value, "action-text-attachment"
-      editor.fill_in(with: "<p>Keep this attachment and edit text</p>#{@card.description.to_s[/<action-text-attachment.*?<\/action-text-attachment>/m]}")
+      editor.fill_in(with: editor.value.sub("Keep this attachment", "Keep this attachment and edit text"))
       click_button "Save description"
       assert_text "Description saved"
-      attach_file "Attach a file to the description", file_fixture("moon.jpg").path
+      find("input[type='file']").set(file_fixture("moon.jpg").to_s)
       assert_text "Attachment uploaded and added to the draft."
       click_button "Save description"
       assert_text "Description saved"
@@ -187,13 +187,13 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       rails_server.boot
       start_host_server(rails_host: rails_server.host, rails_port: rails_server.port, token: token, available_display_modes: available_display_modes)
 
-      visit "http://127.0.0.1:#{@host_port}/host"
+      visit "http://#{rails_server.host}:#{@host_port}/host"
       wait_until_host_ready
     end
 
     def start_host_server(rails_host:, rails_port:, token:, available_display_modes:)
       stop_host_server
-      @host_tcp = TCPServer.new("127.0.0.1", 0)
+      @host_tcp = TCPServer.new(rails_host, 0)
       @host_port = @host_tcp.addr[1]
       host_html = build_host_html(available_display_modes: available_display_modes)
 

@@ -40,16 +40,19 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, tools.find { it[:name] == "board_publish" }.dig(:annotations, :destructiveHint)
 
     reaction = call_tool("reaction_create", card_id: @card.id, content: "👍").fetch("reaction")
-    assert_equal "👍", call_tool("reaction_list", card_id: @card.id).fetch("reactions").first.fetch("content")
+    assert_includes call_tool("reaction_list", card_id: @card.id).fetch("reactions"), reaction
     assert_error(-32602, "reaction_delete", card_id: @card.id, reaction_id: reaction.fetch("id"), confirmed: false)
     call_tool("reaction_delete", card_id: @card.id, reaction_id: reaction.fetch("id"), confirmed: true)
-    assert_empty call_tool("reaction_list", card_id: @card.id).fetch("reactions")
+    assert_not_includes call_tool("reaction_list", card_id: @card.id).fetch("reactions"), reaction
 
     tag = call_tool("tag_create", card_id: @card.id, title: "#mcp parity").fetch("tag")
+    assert_error(-32004, "tag_update", tag_id: tag.fetch("id"), title: "Denied", confirmed: true)
+    @token = identities(:kevin).access_tokens.create!(description: "Synthetic admin", permission: "write").raw_token
     renamed = call_tool("tag_update", tag_id: tag.fetch("id"), title: "mcp parity checked", confirmed: true).fetch("tag")
     assert_equal "mcp parity checked", renamed.fetch("title")
-    assert_error(-32602, "tag_delete", tag_id: tag.fetch("id"), confirmed: true)
+    assert_error(-32004, "tag_delete", tag_id: tag.fetch("id"), confirmed: true)
 
+    @token = fixture_access_token(:davids_api_token)
     preferences = call_tool("user_preferences_update", timezone_name: "America/New_York", bundle_email_frequency: "weekly")
     assert_equal "America/New_York", preferences.fetch("timezone_name")
     assert_equal "weekly", preferences.fetch("bundle_email_frequency")
