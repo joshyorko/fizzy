@@ -145,7 +145,8 @@ class Mcp::Apps
       end
 
       def stylesheet(*names)
-        names.map { |name| app_asset("#{name}.css") }.join("\n")
+        # Propshaft returns bytes. Treat the joined stylesheet as text before mixing in UTF-8 assets.
+        names.map { |name| app_asset("#{name}.css") }.join("\n").force_encoding(Encoding::UTF_8)
           .gsub(%r{/\*.*?\*/}m, "").gsub(/^@import .*$/, "").gsub(/^\s+/, "")
           .gsub(/url\("([\w-]+\.svg)(#[\w-]+)?\s*"\)/) do
             file, fragment = Regexp.last_match.captures
