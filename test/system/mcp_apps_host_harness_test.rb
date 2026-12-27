@@ -106,13 +106,24 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Step completed"
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").checked?
 
+      click_button "Fullscreen"
+      page.execute_script(<<~JS, @card.id)
+        const cardId = arguments[0];
+        const card = document.querySelector(`.fizzy-card-item[data-card-id="${cardId}"]`);
+        const source = card.closest(".fizzy-lane");
+        const lane = Array.from(document.querySelectorAll(".fizzy-lane")).find((candidate) => candidate !== source);
+        const transfer = new DataTransfer();
+        transfer.setData("text/fizzy-card-id", cardId);
+        card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer }));
+        lane.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer }));
+      JS
+      assert_text "Moved ##{@card.number} to"
+
       # Move card to Done via live /mcp tools/call through host bridge
       select "Done", from: "fizzy-move-select"
       click_button "Move"
       assert_text "Moved ##{@card.number} to Done"
 
-      # Request fullscreen via supported host capability
-      click_button "Fullscreen"
       assert_button "Exit fullscreen"
       assert_selector ".fizzy-kanban"
       assert_selector ".fizzy-lane", minimum: 1
@@ -178,6 +189,36 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert find("select[aria-label='Move card to column']").disabled?
       assert find("button", text: "Move").disabled?
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
+      assert find(".fizzy-card-item[data-card-id='#{@card.id}']").attribute("draggable") == "false"
+    end
+  end
+
+  test "failed optimistic move rolls back and a new account context clears previous cards" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      click_button "Fullscreen"
+      page.execute_script("window.parent.__failToolName = 'move_card'")
+      source_column_id = @card.column_id
+      destination = all(".fizzy-lane").find { |lane| lane["data-column-id"] != source_column_id }
+      move_select = destination.find("select")
+      move_select.select(@card.id)
+      assert_text "Synthetic move failure"
+      assert_equal source_column_id, find(".fizzy-card-item[data-card-id='#{@card.id}']").ancestor(".fizzy-lane")["data-column-id"]
+
+    end
+
+    page.execute_script(<<~JS)
+      window.__appFrame.contentWindow.postMessage({
+        jsonrpc: "2.0",
+        method: "ui/notifications/tool-input",
+        params: { arguments: { account_id: "synthetic-other-account" } }
+      }, "*");
+    JS
+    within_frame("mcp-app-frame") do
+      assert_no_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+      assert_no_text @card.title
     end
   end
 
@@ -342,6 +383,14 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                 }, "*");
               } else if (msg.method === "tools/call") {
                 window.__hostLog.push("tools/call:" + msg.params.name);
+                if (window.__failToolName === msg.params.name) {
+                  window.__failToolName = null;
+                  iframe.contentWindow.postMessage({
+                    jsonrpc: "2.0", id: msg.id,
+                    result: { isError: true, content: [{ text: "Synthetic move failure" }] }
+                  }, "*");
+                  return;
+                }
                 const rpc = await callMcp("tools/call", msg.params);
                 if (rpc.error) {
                   iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, error: rpc.error }, "*");
