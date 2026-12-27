@@ -1,4 +1,153 @@
 module Mcp::Toolbox::Parity
+  def board_delete(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      ensure_board_admin!(user, board)
+      board.destroy!
+      { deleted: true }
+    end
+  end
+
+  def column_show(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      column = board.columns.find(required_identifier_argument(arguments, "column_id"))
+      cards, page, next_page = paginate_relation(column.cards.active.latest.with_golden_first.preloaded, arguments)
+      { column: column_hash(column), cards: cards.map { |card| card_hash(account, card) }, page: page, next_page: next_page }
+    end
+  end
+
+  def column_reorder(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      column = board.columns.find(required_identifier_argument(arguments, "column_id"))
+      case required_string_argument(arguments, "direction")
+      when "left" then column.move_left
+      when "right" then column.move_right
+      else raise Mcp::Toolbox::Error.new("direction must be left or right", code: -32602)
+      end
+      { column: column_hash(column.reload) }
+    end
+  end
+
+  def attachment_list(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      contents = [ card.description, *card.comments.map(&:body) ]
+      blobs = contents.flat_map { |content| content.embeds.blobs.to_a }
+      blobs << card.image.blob if card.image.attached?
+      { attachments: blobs.uniq.map { |blob| attachment_hash(blob) } }
+    end
+  end
+
+  def step_show(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      { step: step_hash(card.steps.find(required_identifier_argument(arguments, "step_id"))) }
+    end
+  end
+
+  def comment_show(arguments)
+    with_found_card(arguments) do |account, _user, card|
+      { comment: comment_hash(account, card.comments.preloaded.find(required_identifier_argument(arguments, "comment_id"))) }
+    end
+  end
+
+  def card_publish(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      card = user.accessible_cards.drafted.where(creator: user).find(required_identifier_argument(arguments, "card_id"))
+      card.publish
+      { card: card_hash(account, card.reload), metadata: card_metadata(account, card) }
+    end
+  end
+
+  def card_reopen(arguments)
+    with_found_card(arguments) do |account, user, card|
+      card.reopen(user: user) if card.closed?
+      reloaded = Card.preloaded.find(card.id)
+      { card: card_hash(account, reloaded), metadata: card_metadata(account, reloaded) }
+    end
+  end
+
+  def card_read_state(arguments)
+    with_found_card(arguments) do |_account, user, card|
+      read = boolean_argument(arguments, "read")
+      read ? card.read_by(user) : card.unread_by(user)
+      { read: read }
+    end
+  end
+
+  def card_tag_remove(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      tag = card.account.tags.find(required_identifier_argument(arguments, "tag_id"))
+      card.taggings.destroy_by(tag: tag)
+      { tagged: card.taggings.exists?(tag: tag) }
+    end
+  end
+
+  def card_image_assign(arguments)
+    with_locked_card(arguments) do |_account, _user, card|
+      signed_id = required_string_argument(arguments, "image_signed_id")
+      blob = ActiveStorage::Blob.find_signed!(signed_id)
+      raise Mcp::Toolbox::Error.new("Image attachment is not available on this board", code: -32602) unless blob.image? && allowed_attachment?(blob, card.board)
+      card.update!(image: signed_id)
+      { card: card_hash(card.account, card.reload) }
+    end
+  end
+
+  def card_image_remove(arguments)
+    with_locked_card(arguments) do |_account, _user, card|
+      card.image.purge_later if card.image.attached?
+      { deleted: true }
+    end
+  end
+
+  def notification_tray(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      notifications = visible_notifications(user).unread.includes(:creator, :card).order(updated_at: :desc)
+      { unread_count: notifications.count, notifications: notifications.limit(100).map { |notification| notification_hash(account, notification) } }
+    end
+  end
+
+  def user_profile_show(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      { user: account_user_hash(user) }
+    end
+  end
+
+  def user_profile_update(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      user.update!(name: required_string_argument(arguments, "name"))
+      { user: account_user_hash(user.reload) }
+    end
+  end
+
+  def user_avatar_remove(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      user.avatar.purge_later if user.avatar.attached?
+      { deleted: true }
+    end
+  end
+
+  def user_avatar_assign(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      signed_id = required_string_argument(arguments, "avatar_signed_id")
+      user.update!(avatar: signed_id)
+      { user: account_user_hash(user.reload) }
+    end
+  end
+
+  def account_settings_show(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      { account: account_hash(account, user) }
+    end
+  end
+
+  def user_show(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      member = account.users.active.find(required_identifier_argument(arguments, "user_id"))
+      { user: account_user_hash(member) }
+    end
+  end
+
   def notification_list(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
       notifications = visible_notifications(user).includes(:creator, :card).order(updated_at: :desc)
@@ -41,7 +190,6 @@ module Mcp::Toolbox::Parity
   end
 
   def reaction_delete(arguments)
-    require_confirmation!(arguments)
     with_found_card(arguments) do |_account, user, card|
       reaction = reaction_target(card, arguments).reactions.find_by!(id: required_identifier_argument(arguments, "reaction_id"), reacter: user)
       reaction.destroy!
@@ -59,7 +207,6 @@ module Mcp::Toolbox::Parity
   end
 
   def tag_update(arguments)
-    require_confirmation!(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
       raise ActiveRecord::RecordNotFound unless user.admin?
       tag = account.tags.find(required_identifier_argument(arguments, "tag_id"))
@@ -70,7 +217,6 @@ module Mcp::Toolbox::Parity
   end
 
   def tag_delete(arguments)
-    require_confirmation!(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
       raise ActiveRecord::RecordNotFound unless user.admin?
       tag = account.tags.unused.find(required_identifier_argument(arguments, "tag_id"))
@@ -80,7 +226,6 @@ module Mcp::Toolbox::Parity
   end
 
   def board_access_update(arguments)
-    require_confirmation!(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
       board = user.boards.find(required_identifier_argument(arguments, "board_id"))
       ensure_board_admin!(user, board)
@@ -113,9 +258,9 @@ module Mcp::Toolbox::Parity
         attributes[:auto_postpone_period_in_days] = integer_argument(arguments["auto_postpone_period_in_days"], "auto_postpone_period_in_days")
       end
       if arguments.key?("all_access")
-        require_confirmation!(arguments)
         attributes[:all_access] = boolean_argument(arguments, "all_access")
       end
+      attributes[:public_description] = rich_text(optional_string_argument(arguments, "public_description"), board) if arguments.key?("public_description")
       raise Mcp::Toolbox::Error.new("No board settings supplied", code: -32602) if attributes.empty?
       board.update!(attributes)
       { board: board_hash(board), published: board.published? }
@@ -123,7 +268,6 @@ module Mcp::Toolbox::Parity
   end
 
   def board_publish(arguments)
-    require_confirmation!(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
       board = user.boards.find(required_identifier_argument(arguments, "board_id"))
       ensure_board_admin!(user, board)
@@ -133,7 +277,6 @@ module Mcp::Toolbox::Parity
   end
 
   def board_unpublish(arguments)
-    require_confirmation!(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
       board = user.boards.find(required_identifier_argument(arguments, "board_id"))
       ensure_board_admin!(user, board)
@@ -168,7 +311,6 @@ module Mcp::Toolbox::Parity
   end
 
   def step_delete(arguments)
-    require_confirmation!(arguments)
     with_found_card(arguments) do |_account, _user, card|
       card.steps.find(required_identifier_argument(arguments, "step_id")).destroy!
       { deleted: true }
@@ -176,7 +318,6 @@ module Mcp::Toolbox::Parity
   end
 
   def comment_delete(arguments)
-    require_confirmation!(arguments)
     with_found_card(arguments) do |_account, user, card|
       card.comments.where(creator: user).find(required_identifier_argument(arguments, "comment_id")).destroy!
       { deleted: true }
@@ -184,10 +325,8 @@ module Mcp::Toolbox::Parity
   end
 
   def column_delete(arguments)
-    require_confirmation!(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
       board = user.boards.find(required_identifier_argument(arguments, "board_id"))
-      ensure_board_admin!(user, board)
       column = board.columns.find(required_identifier_argument(arguments, "column_id"))
       raise Mcp::Toolbox::Error.new("Move or remove the column's cards before deleting it", code: -32602) if column.cards.exists?
       column.destroy!
@@ -196,7 +335,6 @@ module Mcp::Toolbox::Parity
   end
 
   def card_delete(arguments)
-    require_confirmation!(arguments)
     with_locked_card(arguments) do |_account, user, card|
       raise ActiveRecord::RecordNotFound unless user.can_administer_card?(card)
       card.destroy!
@@ -225,12 +363,12 @@ module Mcp::Toolbox::Parity
       end
     end
 
-    def require_confirmation!(arguments)
-      raise Mcp::Toolbox::Error.new("Explicit confirmation is required", code: -32602) unless arguments["confirmed"] == true
-    end
-
     def ensure_board_admin!(user, board)
       raise Mcp::Toolbox::Forbidden, "Board administration permission required" unless user.can_administer_board?(board)
+    end
+
+    def attachment_hash(blob)
+      { filename: blob.filename.to_s, content_type: blob.content_type, byte_size: blob.byte_size, image: blob.image? }
     end
 
     def notification_hash(account, notification)
