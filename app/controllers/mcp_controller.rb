@@ -1,5 +1,6 @@
 class McpController < ApplicationController
   allow_any_user_agent
+  ignores_idempotency_keys because: "MCP multiplexes JSON-RPC methods whose results cannot be replayed as REST creates"
 
   skip_before_action :require_account
   skip_before_action :require_authentication
