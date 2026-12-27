@@ -697,16 +697,14 @@ class Mcp::Toolbox
   end
 
   def card_update(arguments)
-    with_found_card(arguments) do |account, _user, card|
+    with_locked_card(arguments) do |account, _user, card|
       attributes = {}
       attributes["title"] = optional_string_argument(arguments, "title") if arguments.key?("title")
       attributes["description"] = rich_text(optional_string_argument(arguments, "description"), card.board) if arguments.key?("description")
 
-      Card.transaction do
-        card.update!(attributes) if attributes.present?
-        move_card_to_column_argument(card, optional_identifier_argument(arguments, "column_id")) if arguments.key?("column_id")
-        apply_card_workflow(card, arguments)
-      end
+      card.update!(attributes) if attributes.present?
+      move_card_to_column_argument(card, optional_identifier_argument(arguments, "column_id")) if arguments.key?("column_id")
+      apply_card_workflow(card, arguments)
 
       {
         card: card_hash(account, card.reload),
@@ -850,7 +848,7 @@ class Mcp::Toolbox
   end
 
   def comment_create(arguments)
-    with_found_card(arguments) do |account, user, card|
+    with_locked_card(arguments) do |account, user, card|
       comment = card.comments.create!(creator: user, body: rich_text(required_string_argument(arguments, "body"), card.board))
 
       {
@@ -949,6 +947,17 @@ class Mcp::Toolbox
         card.title.to_s.match?(/#{Regexp.escape(query)}/i) ||
           card.description.to_plain_text.match?(/#{Regexp.escape(query)}/i)
       end.first(limit)
+    end
+
+    # Keep the destination stable from rich text validation through the embed save.
+    # A move before the lock invalidates this request, even if both boards are visible.
+    def with_locked_card(arguments)
+      with_found_card(arguments) do |account, user, found|
+        Card.transaction do
+          card = user.accessible_cards.published.where(board_id: found.board_id).lock.find(found.id)
+          yield account, user, card
+        end
+      end
     end
 
     def with_found_card(arguments)

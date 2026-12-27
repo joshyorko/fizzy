@@ -58,6 +58,39 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     assert_includes call_tool("comment_update", card_id: card_id, comment_id: comment["id"], body: "<p>Changed</p>#{embed}").dig("comment", "body"), "Changed"
   end
 
+  test "rich text writes reject a stale card after a board change" do
+    destination = call_tool("board_create", name: "Destination").fetch("board")
+    card_id = call_tool("card_create", board_id: @board.id, title: "Original").dig("card", "id")
+    comment_id = call_tool("comment_create", card_id: card_id, body: "Original comment").dig("comment", "id")
+    upload = call_tool("attachment_create", board_id: @board.id, filename: "pending.txt", content_base64: "YQ==")
+    embed = upload.fetch("embed")
+    blob = ActiveStorage::Blob.find_signed!(upload.fetch("signed_id"))
+
+    # Model the initial lookup and the move as separate snapshots, without timing sleeps.
+    stale = @board.cards.find(card_id)
+    call_tool("card_move_to_board", card_id: card_id, board_id: destination.fetch("id"))
+    Mcp::Toolbox.any_instance.stubs(:find_card_for_user).returns(stale)
+
+    assert_no_difference [ "Comment.count", "ActiveStorage::Attachment.count" ] do
+      assert_error(-32004, "card_update", card_id: card_id, title: "Changed", description: embed)
+      assert_error(-32004, "comment_create", card_id: card_id, body: embed)
+      assert_error(-32004, "comment_update", card_id: card_id, comment_id: comment_id, body: embed)
+    end
+    assert_empty blob.attachments.reload
+    assert_equal "Original", stale.reload.title
+    assert_equal "Original comment", stale.comments.find(comment_id).body.to_plain_text
+  end
+
+  test "an attachment saved before a board move stays with the card" do
+    destination = call_tool("board_create", name: "Destination").fetch("board")
+    upload = call_tool("attachment_create", board_id: @board.id, filename: "saved.txt", content_base64: "YQ==")
+    call_tool("card_update", card_id: @card.id, description: upload.fetch("embed"))
+    call_tool("card_move_to_board", card_id: @card.id, board_id: destination.fetch("id"))
+
+    assert_equal destination.fetch("id"), @card.reload.board_id
+    assert_equal [ ActiveStorage::Blob.find_signed!(upload.fetch("signed_id")) ], @card.description.embeds.blobs.to_a
+  end
+
   test "ChatGPT file renders a native image and sensitive inputs stay out of logs and responses" do
     bytes = file_fixture("moon.jpg").binread
     stub_dns_resolution(PUBLIC_IP)

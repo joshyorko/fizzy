@@ -49,7 +49,7 @@ module Mcp::Toolbox::Workflows
   end
 
   def comment_update(arguments)
-    with_found_card(arguments) do |account, user, card|
+    with_locked_card(arguments) do |account, user, card|
       comment = card.comments.where(creator: user).find(required_identifier_argument(arguments, "comment_id"))
       comment.update!(body: rich_text(required_string_argument(arguments, "body"), card.board))
       { comment: comment_hash(account, comment.reload) }
