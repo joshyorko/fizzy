@@ -109,6 +109,15 @@ class Mcp::Apps
     end
 
     private
+      # The widget cannot fetch the two decorations from the Rails asset pipeline.
+      def candy_factory_styles
+        Rails.root.join("app/assets/stylesheets/candy-factory.css").read.gsub(/url\("(candy-[\w-]+\.svg)(#running)?"\)/) do
+          file, fragment = Regexp.last_match.captures
+          svg = Rails.root.join("app/assets/images", file).read
+          %(url("data:image/svg+xml;base64,#{Base64.strict_encode64(svg)}#{fragment}"))
+        end
+      end
+
       def build_board_app_html
         css = [ fizzy_styles, fizzy_icons, read_asset("board_app.css") ].join("\n").gsub("</style", "<\\/style")
         js = SCRIPTS.map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
@@ -123,6 +132,7 @@ class Mcp::Apps
             <title>Fizzy</title>
             <style>
           #{css}
+          #{candy_factory_styles.gsub("</style", "<\\/style")}
             </style>
           </head>
           <body>
@@ -131,6 +141,7 @@ class Mcp::Apps
             </div>
             <script>
           #{js}
+          ;#{Rails.root.join("app/javascript/lib/candy_factory.js").read.gsub("</script", "<\\/script")}
             </script>
           </body>
           </html>

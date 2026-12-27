@@ -1,0 +1,299 @@
+/* An unlisted board theme. The ticket is only visible once the secret is out. */
+fizzy-factory {
+  display: none;
+}
+
+h1:has(> fizzy-factory) {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+fizzy-factory[active] {
+  display: inline-flex;
+  align-self: center;
+  flex: none;
+  vertical-align: middle;
+
+  button {
+    align-items: center;
+    background: linear-gradient(115deg, #ffd47a, #ffefb9 35%, #e7a442 75%, #ffe397);
+    border: 1px solid #965326;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 2px #ffeba477, inset 0 0 0 3px #6b331856, 0 2px 5px #4c1a2f26;
+    color: #56230a;
+    cursor: pointer;
+    display: inline-flex;
+    font: 600 16px/1 var(--font-sans);
+    gap: 6px;
+    min-block-size: 30px;
+    padding-inline: 10px;
+    rotate: -2deg;
+    white-space: nowrap;
+  }
+
+  button::before {
+    content: "✦  FACTORY";
+    font: 850 11px/1 var(--font-sans);
+    letter-spacing: .06em;
+  }
+
+  @media (max-width: 680px) {
+    button { min-block-size: 34px; padding-inline: 6px; }
+    button::before { content: "✦"; }
+  }
+}
+
+@media screen {
+  body:has(fizzy-factory[active]) {
+    --sugar: light-dark(#884623, #ffe0a0);
+    --cream: light-dark(#fff6e7, #221221);
+    --caramel: light-dark(#c5782540, #eba14c52);
+    --glass: light-dark(#fffaf2a8, #51274177);
+    --shine: light-dark(#ec903d80, #f7b15661);
+    --star: light-dark(#b05b2f44, #ffdf9699);
+    --truffle: light-dark(#fff3df, #2b1727);
+    --factory: url("candy-works.svg");
+
+    /* SVG image documents may not inherit the host's motion preference. */
+    @media (prefers-reduced-motion: no-preference) {
+      --factory: url("candy-works.svg#running");
+    }
+
+    --wrapper: url("candy-wrapper.svg");
+
+    background-color: var(--cream);
+    background-image:
+      radial-gradient(ellipse at 50% 108%, #ffa93442, transparent 58%),
+      radial-gradient(ellipse at 5% 0, #c681fe21, transparent 47%),
+      radial-gradient(ellipse at 95% 0, #e65d8621, transparent 47%),
+      radial-gradient(1.2px 1.2px at 23px 11px, var(--star) 50%, transparent),
+      radial-gradient(1.5px 1.5px at 43px 52px, var(--star) 50%, transparent);
+    background-size: auto, auto, auto, 73px 89px, 119px 101px;
+    background-attachment: fixed;
+
+    /* A miniature candy works in the distance, behind the real lanes and their controls. */
+    .card-columns {
+      background: var(--factory) repeat-x center bottom / auto clamp(112px, 28vh, 244px);
+    }
+
+    .fizzy-app[data-view="board"]:has(.fz-results):not(:has(.fz-board))::after {
+      background: var(--factory) repeat-x center bottom / auto 100%;
+      block-size: 86px;
+      content: "";
+      margin: 0 calc(-1 * var(--gutter)) calc(-1 * var(--gutter));
+    }
+
+    .header__title, .fz-title, .fz-switcher.btn {
+      --btn-color: var(--sugar);
+      color: var(--sugar);
+      font-family: Georgia, "Times New Roman", serif;
+      font-weight: 800;
+    }
+
+    .fz-switcher.btn { font-style: italic; font-size: 1.15em; }
+    .fz-title small { white-space: nowrap; }
+    @media (max-width: 520px) {
+      .fz-header:not(:has(.fz-search)) { flex-wrap: wrap; }
+      .fz-header:not(:has(.fz-search)) .fz-title { flex: 1 1 150px; }
+      .fz-header:not(:has(.fz-search)) .fz-tools { margin-inline-start: auto; }
+    }
+
+    .fz-search, .fz-tools > button { box-shadow: inset 0 0 0 1px var(--caramel); }
+    .fz-tools .btn--link, .board-tools .btn--link {
+      background: linear-gradient(#8a49bc, #572071);
+      --btn-color: #fff2c2;
+      box-shadow: inset 0 0 0 1px #e9ad49;
+    }
+
+    .cards.is-expanded .cards__header {
+      background: linear-gradient(to right, transparent, var(--caramel), transparent) no-repeat center bottom / 92% 1px;
+      color: var(--sugar);
+    }
+
+    .cards.is-expanded .cards__expander-title {
+      color: var(--sugar);
+      letter-spacing: .045em;
+      font-weight: 800;
+    }
+
+    .cards:not(.drag-and-drop__hover-container) > .cards__transition-container {
+      background: linear-gradient(var(--glass), transparent 95%);
+      box-shadow: inset 0 0 0 1px var(--caramel), inset 0 1px 0 var(--shine);
+    }
+
+    .cards.is-expanded .card:not(.golden-effect, .board-tools),
+    .fz-result:not(.golden-effect) {
+      background: linear-gradient(155deg, color-mix(in srgb, var(--truffle) 82%, var(--cream)), var(--truffle));
+      border-radius: 9px;
+      box-shadow: 0 1px 0 var(--shine) inset, 0 0 0 1px var(--caramel), 0 4px 10px #310f291c;
+    }
+
+    /* Only existing Golden Tickets get foil. Keep real titles, badges and hit areas. */
+    .card-columns .card.golden-effect,
+    .fz-result.golden-effect {
+      --color-golden: #782654;
+      --card-color: #612150;
+      --card-text-color: #612150;
+      --card-content-color: #421510;
+      --color-ink: #421510;
+      --color-ink-inverted: #fff0b3;
+      --color-ink-dark: #683111;
+      --color-ink-darker: #56230a;
+      --color-ink-medium: #7c421c;
+      --wrapper-end: clamp(22px, 12%, 56px);
+
+      background:
+        linear-gradient(105deg, transparent 38%, #fffad990 48%, transparent 58%) 100% 50% / 260% 100%,
+        linear-gradient(175deg, #9e480b, #ffdc73 5%, #fff4a8 9%, #ec9b29 16%, #ffd567 42%, #ffe7a0 61%, #eda13a 88%, #fdd371 94%, #934609);
+      border-radius: 8px;
+      box-shadow: inset 0 0 0 1px #854110, inset 0 0 0 4px #ffde6eaa, inset 0 0 0 5px #72340088,
+        0 3px 8px #34122255, 0 0 14px #ffbf4044;
+      color: var(--card-content-color);
+      isolation: isolate;
+
+      &::before, &::after {
+        background: var(--wrapper) center / 100% 100% no-repeat;
+        content: "";
+        inline-size: var(--wrapper-end);
+        inset-block: -1px;
+        pointer-events: none;
+        position: absolute;
+        z-index: -1;
+      }
+      &::before { inset-inline-start: -1px; }
+      &::after { inset-inline-end: -1px; transform: scaleX(-1); }
+
+      .card__board { background-color: #602047; color: #fff0b3; }
+      .card__title, .fz-result__title { color: var(--card-content-color); }
+      .card__title { font: 800 1.48em/1.12 Georgia, "Times New Roman", serif; }
+      .fz-attach { color: #5e2114; }
+    }
+
+    .card-columns .card.golden-effect {
+      padding-inline: calc(var(--wrapper-end) + var(--card-padding-inline));
+      .card__header { margin-block-start: -4px; }
+      .card__board { border-radius: 4px; }
+      .fz-attach { inset-inline-end: var(--wrapper-end); }
+    }
+
+    .fz-result.golden-effect {
+      --wrapper-end: clamp(14px, 4%, 22px);
+      padding-inline: calc(var(--wrapper-end) + 4px);
+      .card__board { align-self: center; border-radius: 4px; padding-block: 3px; }
+    }
+  }
+
+  html[data-theme="dark"] body:has(fizzy-factory[active]) { color-scheme: dark; }
+  html[data-theme="light"] body:has(fizzy-factory[active]) { color-scheme: light; }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme]) body:has(fizzy-factory[active]) { color-scheme: dark; }
+  }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  body:has(fizzy-factory[active]) :is(.card-columns .card, .fz-result).golden-effect {
+    transition: background-position 650ms ease-out;
+
+    &:is(:hover, :focus-within) { background-position: 0% 50%, center; }
+  }
+}
+
+/* A numbered foil pass, printed for the current board. It never takes focus or captures a tap. */
+.factory-pass {
+  display: none;
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  fizzy-factory .factory-pass {
+    align-items: center;
+    animation: factory-reveal 2.65s both;
+    background: radial-gradient(ellipse at center, #341022cd, #200d1e96 48%, transparent 84%);
+    display: flex;
+    font-size: min(1vw, 2vh, 6px);
+    inset: 0;
+    justify-content: center;
+    overflow: hidden;
+    pointer-events: none;
+    position: fixed;
+    z-index: 1000;
+
+    > span {
+      align-items: center;
+      animation: factory-unfold 2.65s both;
+      background:
+        linear-gradient(110deg, transparent 38%, #fffce2bb 50%, transparent 62%) 100% / 280% 100%,
+        repeating-linear-gradient(38deg, #ffed9c33 0 1px, transparent 1px 4px),
+        linear-gradient(168deg, #b75b10, #ffcf53 13%, #fff0a5 26%, #eda635 49%, #ffdc68 78%, #a55012);
+      border: .05em solid #763213;
+      border-radius: .24em;
+      box-shadow: inset 0 0 0 .1em #ffdf72, inset 0 0 0 .14em #85410a, inset 0 0 0 .22em #ffdc69,
+        inset 0 0 0 .25em #803614, 0 .45em .75em #23091699, 0 0 1.5em #ffbc4b8c;
+      color: #551c26;
+      display: flex;
+      flex-direction: column;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 8.4em;
+      font-style: italic;
+      font-weight: 900;
+      inline-size: 9.5em;
+      justify-content: center;
+      letter-spacing: -.04em;
+      line-height: 1.4;
+      padding-block: .56em;
+      position: relative;
+      text-shadow: 0 .03em #fff0aa;
+      white-space: nowrap;
+    }
+
+    > span::before, > span::after {
+      font: 850 .23em/1.8 var(--font-sans);
+      font-style: normal;
+      letter-spacing: .17em;
+      text-align: center;
+      text-transform: uppercase;
+    }
+
+    > span::before {
+      border-bottom: 1px solid #8e441a;
+      content: "✦   Fizzy Chocolate Works   ✦";
+    }
+
+    > span::after {
+      border-top: 1px solid #8e441a;
+      content: "No. 0352    •    " attr(data-name);
+      max-inline-size: 78%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    &::before, &::after {
+      animation: factory-unwrap 2.65s both;
+      background: var(--wrapper) center / 100% 100%;
+      block-size: 32em;
+      content: "";
+      inline-size: 16em;
+      position: absolute;
+      z-index: 1;
+    }
+    &::after { scale: -1 1; }
+  }
+
+  @keyframes factory-reveal {
+    0%, 100% { opacity: 0; }
+    10%, 80% { opacity: 1; }
+  }
+
+  @keyframes factory-unwrap {
+    0% { transform: translateX(-40%) scale(.5); }
+    12% { transform: translateX(-135%) rotate(2deg); }
+    32%, 100% { transform: translateX(-370%) rotate(-15deg); opacity: 0; }
+  }
+
+  @keyframes factory-unfold {
+    0% { transform: scale(.15) rotate(-12deg); }
+    14% { transform: scale(.8); }
+    30% { transform: scale(1.05) rotate(-5deg); background-position: 100% 50%, center, center; }
+    65%, 80% { transform: scale(1) rotate(-4deg); background-position: 0 50%, center, center; }
+    100% { transform: translateY(-34vh) scale(.3) rotate(4deg); background-position: 0 50%, center, center; }
+  }
+}

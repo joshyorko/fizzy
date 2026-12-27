@@ -160,6 +160,11 @@ function createFizzyViews({ state, root, integration, richText, actions }) {
     } else {
       const heading = el("h1", "fz-title", integration.switcher(title) || el("span", "overflow-ellipsis", title));
       if (state.view === "board" && !isFullscreen()) heading.append(el("small", null, count));
+      if (state.view === "board" && isBoard()) {
+        const factory = el("fizzy-factory");
+        factory.dataset.board = state.board.id;
+        heading.append(factory);
+      }
       header.append(heading);
     }
 
