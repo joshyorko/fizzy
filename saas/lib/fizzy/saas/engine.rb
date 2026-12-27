@@ -1,4 +1,3 @@
-require_relative "transaction_pinning"
 require_relative "true_client_ip"
 require_relative "signup"
 require_relative "authorization"
@@ -10,6 +9,7 @@ require_relative "oauth_audit_log"
 require_relative "sentry_sql_redaction"
 require_relative "job_memory"
 require_relative "client_geo_logging"
+require_relative "host_authorization"
 require_relative "../../rails_ext/active_record_tasks_database_tasks.rb"
 
 module Fizzy
@@ -42,8 +42,9 @@ module Fizzy
         end
       end
 
-      initializer "fizzy_saas.transaction_pinning" do |app|
-        app.config.middleware.insert_after(ActiveRecord::Middleware::DatabaseSelector, TransactionPinning::Middleware)
+      # After the environment files, which set the host this reads, and before the middleware is built.
+      initializer "fizzy_saas.host_authorization" do |app|
+        HostAuthorization.configure(app.config) unless Rails.env.local?
       end
 
       initializer "fizzy_saas.true_client_ip" do |app|

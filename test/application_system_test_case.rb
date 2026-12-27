@@ -28,6 +28,46 @@ module ChromeResetWithoutWildcardOrigin
 end
 Capybara::Selenium::Driver::ChromeDriver.prepend(ChromeResetWithoutWildcardOrigin)
 
+# While Chrome replaces the page, ChromeDriver can answer a visibility or text read with "Node with
+# given id does not belong to the document" as an UnknownError, which Capybara 3.40 doesn't retry
+# (teamcapybara/capybara#2850). Retry the query. The error has its own class for two reasons:
+# Capybara's filters rescue the errors it already retries and treat the element as not matching,
+# and retrying UnknownError itself could repeat a click. Remove this once Capybara is past 3.40.0
+# with the fix (teamcapybara/capybara#2864).
+module RetryReadsFromReplacedDocument
+  class ReplacedDocumentError < Capybara::CapybaraError; end
+
+  module Reads
+    def visible?
+      raising_replaced_document_error { super }
+    end
+
+    def visible_text
+      raising_replaced_document_error { super }
+    end
+
+    private
+      def raising_replaced_document_error
+        yield
+      rescue Selenium::WebDriver::Error::UnknownError => error
+        if error.message.include?("Node with given id does not belong to the document")
+          raise ReplacedDocumentError, error.message
+        else
+          raise
+        end
+      end
+  end
+
+  module Retry
+    protected
+      def catch_error?(error, errors = nil)
+        super || (errors.nil? && error.is_a?(ReplacedDocumentError))
+      end
+  end
+end
+Capybara::Selenium::ChromeNode.prepend(RetryReadsFromReplacedDocument::Reads)
+Capybara::Node::Base.prepend(RetryReadsFromReplacedDocument::Retry)
+
 class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
   include TrustedTypesViolationsTestHelper
 
@@ -42,6 +82,11 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
     # Suppress all permission prompts by automatically denying them.
     opts.add_argument("--deny-permission-prompts")
     opts.add_argument("--enable-automation")
+    # Before Chrome 161, garbage collection in the service worker can abort a script served from Cache
+    # Storage if V8's compiled code is stored with it (https://crbug.com/587018903). The page's
+    # JavaScript then never runs, and sign_in_as stays on the session transfer page. This flag stops
+    # pages from storing compiled code. Remove it once CI runs Chrome 161.
+    opts.add_argument("--v8-cache-options=none")
   end
 
   Capybara.register_driver :chrome_headless do |app|

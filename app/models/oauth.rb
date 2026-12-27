@@ -13,10 +13,33 @@ module Oauth
   # and drops it: Claude, Cursor and Muse send it beside the scopes they want.
   REFRESH_ONLY_SCOPES = %w[ offline_access ]
 
-  # The scopes a request names, less the refresh-only ones. A request naming
-  # nothing else names no scope at all.
+  # mcp is an entitlement to the hosted MCP server, as bc3's Oauth::Scope::MCP
+  # is, not an API surface: a grant asking for it is audienced to the MCP
+  # server's resource (RFC 8707), which Fizzy's API refuses, and its access
+  # level is still read or write, named beside it. It stands in for a
+  # resource parameter for the MCP clients that send none (Copilot Studio's
+  # dynamic discovery among them) but ask for the scopes the MCP server's
+  # protected resource metadata advertises. It names no access of its own,
+  # so it is never part of a grant's permission, and a request naming it
+  # alone, like offline_access alone, asks for nothing.
+  MCP_SCOPE = "mcp"
+
+  # The scopes a request names, less the refresh-only ones and mcp, which
+  # are weighed apart from access (mcp_scope?). A request naming nothing else
+  # names no scope at all.
   def self.requested_scopes(scope)
-    scope.to_s.split - REFRESH_ONLY_SCOPES
+    scope.to_s.split - REFRESH_ONLY_SCOPES - [ MCP_SCOPE ]
+  end
+
+  def self.mcp_scope?(scope)
+    scope.is_a?(String) && scope.split.include?(MCP_SCOPE)
+  end
+
+  # The MCP resource an mcp scope stands for: the one configured, or none
+  # when several are, since the scope can't say which. Only then is mcp a
+  # scope this server issues at all.
+  def self.default_mcp_resource
+    mcp_resources.sole if mcp_resources.one?
   end
 
   # The protected resources, other than Fizzy's own API, that an OAuth grant
@@ -28,6 +51,24 @@ module Oauth
 
   def self.mcp_resource?(resource)
     resource.is_a?(String) && resource.present? && mcp_resources.include?(resource)
+  end
+
+  # The longest address SMTP can deliver to, and the longest local part
+  # (RFC 5321 §4.5.3.1.3, §4.5.3.1.1).
+  LOGIN_HINT_MAXIMUM_LENGTH = 254
+  LOGIN_HINT_LOCAL_PART_MAXIMUM_LENGTH = 64
+
+  # The email address a client's login_hint names (OpenID Connect Core
+  # §3.1.2.1), or nil. It's only a hint, never authority: it prefills sign-in
+  # and lets consent say when someone else is signed in. Anything that isn't a
+  # plausible address is ignored rather than refused: ASCII only, so no spaces,
+  # separators or controls, a local part SMTP could deliver to, and a domain
+  # with a dot in it, so it can't pass for a word or a sentence.
+  def self.login_hint(value)
+    if value.is_a?(String) && value.length <= LOGIN_HINT_MAXIMUM_LENGTH && value.match?(URI::MailTo::EMAIL_REGEXP)
+      local_part, domain = value.split("@", 2)
+      value if local_part.length <= LOGIN_HINT_LOCAL_PART_MAXIMUM_LENGTH && domain.include?(".")
+    end
   end
 
   def self.loopback_host?(host)

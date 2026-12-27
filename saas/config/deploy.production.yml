@@ -30,6 +30,10 @@ env:
   clear:
     RAILS_ENV: production
     RAILS_LOG_LEVEL: fatal # suppress unstructured log lines
+    # Every production server honors Idempotency-Key since #3393's deploy finished by 08:05:45Z; five minutes on
+    # covers a key dated ahead (config/idempotency.yml). "false" stops advertising.
+    IDEMPOTENCY_ADVERTISE: "true"
+    IDEMPOTENCY_HONORED_SINCE: "2026-12-20T08:11:00Z"
     CONNECTED_APPS_PREVIEW: "false" # Connecting apps is open to everyone here; staging and the betas keep the preview. "true" puts it back.
     OAUTH_STAFF_ONLY: "false" # CONNECTED_APPS_PREVIEW's old name, kept in step so an image from before the rename (a rollback) stays open too. Remove once none can be deployed.
     MYSQL_DATABASE_HOST: fizzy-mysql-primary
@@ -56,6 +60,7 @@ env:
     OAUTH_CIMD_BLOCKED_DOMAINS: ""
     FIZZY_OAUTH_MCP_RESOURCES: "https://mcp.fizzy.do/mcp"
   secret:
+    - SURFGUARD_DENIED_NETWORKS
     - RAILS_MASTER_KEY
     - MYSQL_ALTER_PASSWORD
     - MYSQL_ALTER_USER
@@ -127,8 +132,8 @@ accessories:
       otel_scrape_enabled: true
     options:
       publish:
-        - 80:80
-        - 443:443
+        - "0.0.0.0:80:80"
+        - "0.0.0.0:443:443"
       # NFS mount for certificates
       # See https://3.basecamp.com/2914079/buckets/37331921/todos/9180260061
       mount: type=volume,src=certificates,dst=/certificates,volume-driver=local,volume-opt=type=nfs,volume-opt=device=:/fizzy-production-certificates,"volume-opt=o=addr=purestorage.sc-chi-int.37signals.com,nfsvers=3,rw,noatime,nconnect=8,soft,timeo=30,retrans=2"
