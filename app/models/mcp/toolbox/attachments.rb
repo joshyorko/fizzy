@@ -7,6 +7,36 @@ module Mcp::Toolbox::Attachments
   end
 
   private
+    # Only expose bounded raster previews of authorized card embeds to the widget.
+    # Never give the iframe storage credentials or fetch a URL from user HTML.
+    def card_previews(card)
+      card.description.embeds.blobs.first(3).filter_map do |original|
+        next unless original.account_id == card.account_id && original.image?
+
+        blob = preview_blob(original)
+        next unless blob && blob.account_id == card.account_id && previewable_raster?(blob)
+
+        bytes = blob.download_chunk(0...blob.byte_size)
+        next unless bytes.bytesize == blob.byte_size
+        { name: original.filename.to_s, src: "data:#{blob.content_type};base64,#{Base64.strict_encode64(bytes)}" }
+      rescue StandardError => error
+        Rails.logger.warn("MCP preview unavailable (#{error.class})")
+        nil
+      end
+    end
+
+    def previewable_raster?(blob)
+      blob.byte_size.between?(1, 128.kilobytes) && blob.content_type.in?(%w[ image/jpeg image/png image/webp image/gif ])
+    end
+
+    def preview_blob(original)
+      return original if previewable_raster?(original)
+      return unless original.variable?
+
+      digest = original.variant(::Attachments::VARIANTS.fetch(:small)).variation.digest
+      original.variant_records.find_by(variation_digest: digest)&.image&.blob
+    end
+
     # Inspect the canonical nodes, including attachments converted from Trix HTML.
     # A valid SGID identifies a record, but says nothing about board access.
     def rich_text(html, board)

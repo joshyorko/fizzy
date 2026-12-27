@@ -228,6 +228,7 @@ class Mcp::Toolbox
         meta["openai/fileParams"] = [ "file" ] if name == "attachment_create"
         if include_ui && (ui_meta = Mcp::Apps.tool_meta(name))
           meta[:ui] = ui_meta
+          meta["openai/outputTemplate"] = ui_meta.fetch(:resourceUri)
         end
 
         {
@@ -543,12 +544,14 @@ class Mcp::Toolbox
     self.class.tool_definitions(include_write: @access_token.write?, include_ui: include_ui)
   end
 
-  def call(name, arguments)
+  def call(name, arguments, include_ui: false)
     raise Error.new("Unknown tool", code: -32602) unless name.is_a?(String) && tool_name?(name)
     raise Forbidden if write_tool?(name) && !@access_token.write?
     raise Error.new("Invalid arguments", code: -32602) unless arguments.is_a?(Hash)
 
     @last_account_id = @access_token.account_id if @access_token.account_bound?
+    @include_ui = include_ui
+    @card_previews = nil
     result public_send(name, arguments)
   end
 
@@ -660,6 +663,7 @@ class Mcp::Toolbox
 
   def card_show(arguments)
     with_found_card(arguments) do |account, _user, card|
+      @card_previews = card_previews(card) if @include_ui
       {
         card: card_hash(account, card),
         text: card.description.to_plain_text,
@@ -862,6 +866,7 @@ class Mcp::Toolbox
       meta = {
         "fizzy/capabilities" => { write: @access_token.write? }
       }
+      meta["fizzy/previews"] = @card_previews if @card_previews.present?
       meta["fizzy/context"] = { account_id: @last_account_id } if @last_account_id.present?
 
       {

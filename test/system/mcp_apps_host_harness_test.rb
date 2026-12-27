@@ -15,6 +15,21 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     stop_host_server
   end
 
+  test "card show decodes an attached image in the sandbox without a storage session" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "moon.jpg", content_type: "image/jpeg")
+      @card.update!(description: %(<action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
+    end
+
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      assert_selector "img.fizzy-preview[alt='moon.jpg']" do |image|
+        image.evaluate_script("this.complete && this.naturalWidth > 0")
+      end
+    end
+  end
+
   test "sandboxed mcp app completes handshake, sanitizes card html, completes step, moves card, and toggles fullscreen" do
     Current.with(account: accounts(:"37s"), user: users(:david)) do
       @card.update!(

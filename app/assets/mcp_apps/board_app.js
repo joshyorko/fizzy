@@ -35,6 +35,7 @@
     nextPage: null,
     selectedCard: null,
     commentsByCard: new Map(),
+    previewsByCard: new Map(),
     view: "loading",
     filterQuery: "",
     filterStatus: "all",
@@ -206,7 +207,12 @@
     }
 
     if (toolResult.structuredContent && typeof toolResult.structuredContent === "object") {
-      return toolResult.structuredContent;
+      const payload = toolResult.structuredContent;
+      if (payload.card && typeof payload.text === "string") {
+        const previews = toolResult._meta && toolResult._meta["fizzy/previews"];
+        state.previewsByCard.set(payload.card.id, Array.isArray(previews) ? previews.slice(0, 3) : []);
+      }
+      return payload;
     }
 
     const text = toolResult.content && toolResult.content[0] && toolResult.content[0].text;
@@ -664,6 +670,15 @@
       descSection.appendChild(el("div", "fizzy-section__label", "Description"));
       const rich = el("div", "fizzy-richtext");
       renderSanitizedHtml(rich, card.description_html, card.description);
+      for (const preview of state.previewsByCard.get(card.id) || []) {
+        if (!preview || typeof preview.src !== "string" || preview.src.length > 180000 ||
+            !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(preview.src)) continue;
+        const image = el("img", "fizzy-preview");
+        image.alt = preview.name || "Attached image";
+        image.style.cssText = "display:block;max-width:100%;height:auto;margin:8px auto;border-radius:8px";
+        image.src = preview.src;
+        rich.appendChild(image);
+      }
       descSection.appendChild(rich);
       detail.appendChild(descSection);
     }

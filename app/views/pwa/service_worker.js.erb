@@ -55,7 +55,8 @@ TurboOffline.addRule({
     networkTimeout: 2,
     maxEntrySize: 2 * 1024 * 1024, // 2MB covers about 95% of all Fizzy blobs
 <% if ENV["SERVICE_WORKER_CORS_ENABLED"] != "false" -%>
-    fetchOptions: { mode: "cors" },
+    // Authenticate to Fizzy, then follow signed storage redirects without cross-origin cookies.
+    fetchOptions: { mode: "cors", credentials: "same-origin" },
 <% end -%>
     maxEntries: 500
   })
