@@ -15,17 +15,31 @@ class ServiceWorkerRulesTest < ApplicationSystemTestCase
       self.Request = class extends BlobRequest {
         constructor(input, init) { super(typeof input === "string" ? new URL(input, ${JSON.stringify(serviceWorkerUrl)}) : input, init) }
       }
+      self.fetch = (input, init) => {
+        if (!(input instanceof BlobRequest)) return Promise.resolve(new Response(null, { status: 404 }))
+        const request = new BlobRequest(input, init)
+        postMessage([request.mode, request.credentials])
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }
       importScripts(${JSON.stringify(serviceWorkerUrl)})
-      onmessage = ({ data }) => postMessage(data.map(([ url, destination ]) => {
-        let answered = false
-        const event = {
-          request: { url, method: "GET", destination },
-          respondWith: (response) => { answered = true; Promise.resolve(response).catch(() => {}) },
-          waitUntil: () => {}
+      onmessage = ({ data }) => {
+        if (typeof data === "string") {
+          const request = new Request(data, { mode: "no-cors", credentials: "include" })
+          const event = { request, respondWith() {}, waitUntil() {} }
+          listeners.fetch.forEach(listener => listener(event))
+          return
         }
-        listeners.fetch.forEach((listener) => listener(event))
-        return answered
-      }))
+        postMessage(data.map(([ url, destination ]) => {
+          let answered = false
+          const event = {
+            request: { url, method: "GET", destination },
+            respondWith: (response) => { answered = true; Promise.resolve(response).catch(() => {}) },
+            waitUntil: () => {}
+          }
+          listeners.fetch.forEach((listener) => listener(event))
+          return answered
+        }))
+      }
     `
     const policy = trustedTypes.createPolicy("service-worker-rules-test", { createScriptURL: (url) => url })
     const worker = new Worker(policy.createScriptURL(URL.createObjectURL(new Blob([ script ], { type: "text/javascript" }))))
@@ -33,6 +47,15 @@ class ServiceWorkerRulesTest < ApplicationSystemTestCase
     worker.onerror = (error) => done(String(error.message))
     worker.postMessage(requests)
   JS
+
+  test "storage redirects keep Fizzy authentication without sending cross-origin credentials" do
+    sign_in_as users(:david)
+    origin = "http://127.0.0.1:#{Capybara.current_session.server.port}"
+    image = "#{origin}#{accounts("37s").slug}/rails/active_storage/representations/redirect/example.png"
+    options = page.evaluate_async_script(PROBE, "#{origin}/service-worker.js", image)
+    expected = ENV["SERVICE_WORKER_CORS_ENABLED"] == "false" ? %w[ no-cors include ] : %w[ cors same-origin ]
+    assert_equal expected, options
+  end
 
   test "sign-in and authorization pages are never answered from the worker, whatever their query, while other pages are" do
     sign_in_as users(:david)

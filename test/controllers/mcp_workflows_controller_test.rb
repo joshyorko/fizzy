@@ -122,7 +122,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     assert_includes html, "moon.jpg"
     fragment = Nokogiri::HTML.fragment(html)
     assert fragment.at_css("img")["src"].start_with?("#{@account.slug}/rails/active_storage/")
-    assert fragment.at_css("a[download]")["href"].start_with?("#{@account.slug}/rails/active_storage/")
+    assert fragment.at_css("a.attachment__link")["href"].start_with?("#{@account.slug}/rails/active_storage/")
 
     result = rpc("card_show", card_id: @card.id).fetch("result")
     preview = result.dig("_meta", "fizzy/previews", 0, "src")

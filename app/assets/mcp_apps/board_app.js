@@ -913,6 +913,16 @@
     observer.observe(root);
   }
 
+  // Some ChatGPT hosts supply initial widget data through globals only.
+  // Prefer the standard result notification, and never replay stale globals.
+  function loadInitialOutput() {
+    const host = window.openai;
+    if (state.view !== "loading" || !host || !host.toolOutput) return;
+    applyToolResult({ structuredContent: host.toolOutput, _meta: host.toolResponseMetadata });
+  }
+
+  window.addEventListener("openai:set_globals", loadInitialOutput);
+
   async function boot() {
     try {
       const initResult = await sendRequest("ui/initialize", {
@@ -927,12 +937,15 @@
         applyHostContext(initResult.hostContext);
       }
       sendNotification("ui/notifications/initialized", {});
+      setTimeout(loadInitialOutput, 100);
       render();
     } catch (error) {
+      if (state.view !== "loading") return;
       state.banner = { kind: "error", text: error.message || "Failed to initialize MCP App host bridge" };
       render();
     }
   }
 
+  setTimeout(loadInitialOutput, 500);
   boot();
 })();

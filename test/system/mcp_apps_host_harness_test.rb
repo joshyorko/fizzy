@@ -30,6 +30,17 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "ChatGPT globals can supply the initial card without a tool result notification" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    within_frame("mcp-app-frame") do
+      page.execute_script(<<~JS)
+        window.openai = { toolOutput: { card: { id: "sample", title: "Initial widget output", number: 568 }, text: "" } };
+        window.dispatchEvent(new CustomEvent("openai:set_globals"));
+      JS
+      assert_selector ".fizzy-detail__title", text: "Initial widget output"
+    end
+  end
+
   test "sandboxed mcp app completes handshake, sanitizes card html, completes step, moves card, and toggles fullscreen" do
     Current.with(account: accounts(:"37s"), user: users(:david)) do
       @card.update!(
