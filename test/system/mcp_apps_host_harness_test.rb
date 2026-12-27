@@ -47,6 +47,9 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Description saved"
       find("input[type='file']").set(file_fixture("moon.jpg").to_s)
       assert_text "Attachment uploaded and added to the draft."
+      assert_selector "img.fizzy-upload-preview" do |image|
+        image.evaluate_script("this.complete && this.naturalWidth > 0")
+      end
       click_button "Save description"
       assert_text "Description saved"
     end
@@ -107,6 +110,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").checked?
 
       click_button "Fullscreen"
+      assert_selector ".fizzy-lane .fizzy-card-item[data-card-id='#{@card.id}']"
       page.execute_script(<<~JS, @card.id)
         const cardId = arguments[0];
         const card = document.querySelector(`.fizzy-card-item[data-card-id="${cardId}"]`);
@@ -189,7 +193,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert find("select[aria-label='Move card to column']").disabled?
       assert find("button", text: "Move").disabled?
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
-      assert find(".fizzy-card-item[data-card-id='#{@card.id}']").attribute("draggable") == "false"
+      assert_no_selector "[draggable=true], .fizzy-file-input, .fizzy-editor"
     end
   end
 
@@ -199,14 +203,16 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
 
     within_frame("mcp-app-frame") do
       click_button "Fullscreen"
-      page.execute_script("window.parent.__failToolName = 'move_card'")
+      assert_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+    end
+    page.execute_script("window.__failToolName = 'move_card'")
+    within_frame("mcp-app-frame") do
       source_column_id = @card.column_id
       destination = all(".fizzy-lane").find { |lane| lane["data-column-id"] != source_column_id }
       move_select = destination.find("select")
-      move_select.select(@card.id)
+      move_select.find("option[value='#{@card.id}']").select_option
       assert_text "Synthetic move failure"
       assert_equal source_column_id, find(".fizzy-card-item[data-card-id='#{@card.id}']").ancestor(".fizzy-lane")["data-column-id"]
-
     end
 
     page.execute_script(<<~JS)

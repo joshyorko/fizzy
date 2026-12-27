@@ -38,14 +38,14 @@ Legacy clients retain `initialize`, `notifications/initialized`, and `ping`. Hea
 ## Architecture and upstream audit summary
 
 - **In-app Rails vs Ruby SDK**: Fizzy implements `/mcp` directly in Rails (`McpController`, `Mcp::Server`, `Mcp::Toolbox`, `Mcp::Resources`, `Mcp::Apps`) with no extra runtime service or SDK dependency. As of 2026-12-09, the official `mcp` Ruby SDK is at `v1.13.1` (`1.x` line; no `2.0` release yet, Tier 1 compliant with spec revision `2026-07-28`). Keeping the minimal in-app Rails implementation avoids an adapter layer for dual-era (`2026-07-28` + `2025-11-25`/`2025-06-18`) negotiation, OpenAI schema compatibility rules, and direct Active Record / `Current.with` / OAuth bearer challenge integration.
-- **Comparison to official hosted Fizzy MCP (`fizzy.do/ai/tools`)**: The official hosted server (`https://mcp.fizzy.do/mcp`, `fizzy-mcp-server v0.2.13`) lists [80 tools](https://www.fizzy.do/ai/tools) including 28 reads over an account-bound OAuth session, filters `tools/list` by read/write scope, and uses `2026-07-28` MRTR confirmations (`input_required`) for 11 irreversible/public-exposure writes (9 deletes plus `publish_board` and `unpublish_board`). Its private Go source is not assumed accessible; public behavior is confirmed from `https://www.fizzy.do/ai/tools`, `basecamp/fizzy`, `basecamp/mcp`, and `basecamp/fizzy-cli`.
-- **Sensitive writes**: Destructive and public-visibility operations require an explicit `confirmed: true` argument and declare `destructiveHint`. This is not the hosted SEP-2322 `input_required` requestState flow; clients that require MRTR do not get an interactive two-turn confirmation from this Rails server.
+- The [hosted parity matrix](../../mcp/hosted_parity.md) compares the [hosted catalog](https://www.fizzy.do/ai/tools) with #224 and this implementation.
+- Sensitive writes require a client supporting form elicitation on `2026-07-28`. See [Confirmation](#confirmation).
 
 ## Tools and scopes
 
 Read tools require the `read` scope. Mutating tools require `read write` (or a `Read + Write` personal access token) and are omitted from `tools/list` for read-only tokens. Set `FIZZY_MCP_READ_ONLY=true` to disable all write tools server-wide regardless of token scope, or `FIZZY_MCP_DISABLED_TOOLS` to disable specific tools. See [`docs/mcp/upstream_comparison.md`](../../mcp/upstream_comparison.md) for the verified comparison against 37signals' hosted MCP server, upstream CLI MCP, and local packaging.
 
-### Read tools (19)
+### Read tools
 
 - `search`, `fetch` (OpenAI Company Knowledge / connector compatible schemas preserved)
 - `identity_show`, `account_list`
@@ -59,7 +59,10 @@ Read tools require the `read` scope. Mutating tools require `read write` (or a `
 - `pin_list` (your accessible pinned cards), `step_list` (ordered checklist for `card_id`)
 - `notification_list` (your account's notifications, optionally unread-only), `reaction_list` (card or comment), `user_preferences_show`
 
-### Mutating tools (32)
+- `column_show`, `comment_show`, `step_show`, `attachment_list`, `notification_tray`
+- `user_show`, `user_profile_show`, `account_settings_show`
+
+### Mutating tools
 
 - `board_create` (requires a name, private unless `all_access: true`), `column_create` (board, name and optional color), `column_update`
 - `card_create`, `card_update`, `move_card`
@@ -77,15 +80,26 @@ Read tools require the `read` scope. Mutating tools require `read write` (or a `
 - `user_preferences_update` (IANA time zone and notification email frequency)
 - `step_delete`, `comment_delete` (your own comment), `column_delete` (empty columns only), and `card_delete`
 
-Delete, publication, tag rename/delete, and access changes require `confirmed: true` in the same tool call and carry `destructiveHint: true`. This is the self-hosted confirmation contract; the hosted server's SEP-2322 `input_required` round trip is not implemented. Authorization and account scope are rechecked on every call. Board visibility changes are limited to users who can administer that board.
+- `board_delete`, `board_involvement` (your own watching or access_only setting), `column_reorder`
+- `card_publish` (own draft), `card_reopen`, `card_read_state`, `card_tag_remove`
+- `card_image_assign` (pending upload's `image_signed_id`), `card_image_remove`
+- `user_profile_update`, `user_avatar_remove` (defaults to yourself, subject to native profile permissions)
 
-All 51 tools declare `outputSchema` (with nullable `["object", "null"]` for optional values) and complete `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Argument types are strictly validated and malformed types return JSON-RPC `-32602`.
+### Confirmation
+
+Apply the confirmation migration with the normal Rails migrations before enabling sensitive actions. The table stores the token and identity IDs, account key, operation, argument digest and timestamps. Challenges expire in five minutes and can be consumed once. New challenges prune expired records. Roll back application code before reverting the migration. This invalidates outstanding challenges.
+
+Confirmation applies to deletion, image replacement or removal, avatar removal, publication, unpublishing, access changes, public descriptions, cross-board moves and account tag renaming. For `board_update`, `user_ids` replaces private membership and must include the caller. Changing `all_access` to false alone retains existing memberships.
+
+When a call returns `resultType: "input_required"`, present the returned form to the user. After the user answers, retry the same call with the same credentials and unchanged tool arguments. Put the opaque `requestState` and keyed `inputResponses` in `params`, alongside `arguments`. Never invent approval, log state, or retry a timed-out mutation without reconciling the affected resource. Declining or cancelling must leave the resource untouched. Legacy clients can use the Fizzy UI for sensitive actions.
+
+All tools declare `outputSchema` (with nullable `["object", "null"]` for optional values) and complete `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Argument types are strictly validated and malformed types return JSON-RPC `-32602`.
 
 ### Card history and activity
 
 Use `account_id` for account and board operations. Card operations take `card_id` as a UUID or a number within an account. For activity, board access, pins and cards, start at `page: 1` and follow `next_page` until null. The default limit is 25 and the maximum is 50.
 
-On `card_list`, combine existing filters with `creator_id`, `closer_id`, `stale_before` (last activity), `created_after`, `created_before`, `closed_after` and `closed_before`. Use RFC 3339 timestamps with an offset. Lower bounds are inclusive and upper bounds are exclusive. Closure filters select currently closed cards. For a calendar window use `creation` or `closure` with `today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`, `lastmonth`, `thisyear` or `lastyear`.
+On `card_list`, combine existing filters with `creator_id`, `closer_id`, `stale_before` (last activity), `created_after`, `created_before`, `closed_after` and `closed_before`. Use RFC 3339 timestamps with an offset. Lower bounds are inclusive and upper bounds are exclusive. Closure filters select currently closed cards. For a calendar window use `creation` or `closure` with `today`, `yesterday`, `thisweek`, `lastweek`, `thismonth`, `lastmonth`, `thisyear` or `lastyear`. For multiple values pass arrays of `board_ids`, `card_ids`, `column_ids`, `tag_ids`, `assignee_ids`, `creator_ids`, `closer_ids` or `terms`. Use `assignment_status: "unassigned"` for cards without assignees. Activity accepts `board_ids` and `creator_ids`.
 
 Use `move_card` for columns and system states. **Moving between boards changes who can see the card.** The native move clears its workflow column and moves its history. When you can administer a private destination, Fizzy also grants its current assignees access to that board.
 
@@ -112,6 +126,12 @@ Fizzy implements the open MCP Apps extension (`io.modelcontextprotocol/ui`, MIME
 - **Capability negotiation**: `/.well-known/mcp.json`, `server/discover`, and legacy `initialize` advertise `capabilities.extensions["io.modelcontextprotocol/ui"] = { mimeTypes: ["text/html;profile=mcp-app"] }`. Modern `2026-07-28` clients receive `_meta.ui` tool linkage and the `ui://fizzy/board-app` resource only when they declare `io.modelcontextprotocol/ui` in `clientCapabilities`; headless clients omit UI metadata and always receive full text and `structuredContent` fallbacks.
 - **UI resource**: `ui://fizzy/board-app` serves a self-contained HTML bundle built from static Rails assets (`app/assets/mcp_apps/board_app.css` and `app/assets/mcp_apps/board_app.js`) with strict default-deny `_meta.ui.csp` (empty `connectDomains`, `resourceDomains`, `frameDomains`, `baseUriDomains`), an inline defense-in-depth CSP meta tag, and zero user/account/token data in the bundle.
 - **Interactive capabilities and security**: Linked to `board_show`, `card_list`, and `card_show` via `_meta.ui.resourceUri`. Uses the standard JSON-RPC 2.0 `window.postMessage` bridge (`ui/initialize`, `ui/notifications/initialized`, `ui/notifications/tool-result`, `ui/notifications/size-changed`, `tools/call`, and optional `ui/request-display-mode` when the host advertises `"fullscreen"`). Card descriptions and comments are DOM-sanitized with a strict tag and URL-scheme allowlist (`http:`, `https:`, `mailto:`); the iframe validates `event.source === window.parent` and pins `event.origin` on initialization; tokens never enter the iframe; read-only tokens render read-only controls while the server enforces all authorization checks.
+
+### Using the board app
+
+Use **Fullscreen** on a board to view its lanes. Drag a card between lanes or open it and choose a destination with the keyboard or touchscreen. The list and status filters narrow the loaded cards. Follow **Load more cards** to see the next page.
+
+Create cards in place. In the description editor, keep the existing attachment elements when editing surrounding text. Choosing a local file stages an upload for the card's board. Save the description to attach the file. If the host blocks file selection, use the conversation's file picker and the two-step upload flow above. Refresh after an interrupted write before repeating it.
 
 ## Rich Text HTML
 

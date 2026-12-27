@@ -86,10 +86,10 @@ module Mcp::Toolbox::Parity
   def card_image_assign(arguments)
     with_locked_card(arguments) do |_account, _user, card|
       signed_id = required_string_argument(arguments, "image_signed_id")
-      blob = ActiveStorage::Blob.find_signed!(signed_id)
-      raise Mcp::Toolbox::Error.new("Image attachment is not available on this board", code: -32602) unless blob.image? && allowed_attachment?(blob, card.board)
+      blob = ActiveStorage::Blob.find_signed(signed_id)
+      raise Mcp::Toolbox::Error.new("Image attachment is not available on this board", code: -32602) unless blob&.image? && !blob.attachments.exists? && allowed_attachment?(blob, card.board)
       card.update!(image: signed_id)
-      { card: card_hash(card.account, card.reload) }
+      { card: card_hash(card.account, card.reload), metadata: card_metadata(card.account, card) }
     end
   end
 
@@ -102,8 +102,12 @@ module Mcp::Toolbox::Parity
 
   def notification_tray(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
-      notifications = visible_notifications(user).unread.includes(:creator, :card).order(updated_at: :desc)
-      { unread_count: notifications.count, notifications: notifications.limit(100).map { |notification| notification_hash(account, notification) } }
+      notifications = visible_notifications(user).includes(:creator, :card).order(updated_at: :desc)
+      rows = notifications.unread.limit(100).to_a
+      if rows.size < 100 && arguments.key?("include_read") && boolean_argument(arguments, "include_read")
+        rows.concat(notifications.read.limit(100 - rows.size))
+      end
+      { unread_count: notifications.unread.count, notifications: rows.map { |notification| notification_hash(account, notification) } }
     end
   end
 
@@ -115,6 +119,7 @@ module Mcp::Toolbox::Parity
 
   def user_profile_update(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
+      user = editable_user(user, arguments)
       user.update!(name: required_string_argument(arguments, "name"))
       { user: account_user_hash(user.reload) }
     end
@@ -122,22 +127,26 @@ module Mcp::Toolbox::Parity
 
   def user_avatar_remove(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
+      user = editable_user(user, arguments)
       user.avatar.purge_later if user.avatar.attached?
       { deleted: true }
     end
   end
 
-  def user_avatar_assign(arguments)
+  def board_involvement(arguments)
     with_account(required_account_identifier(arguments)) do |_account, user|
-      signed_id = required_string_argument(arguments, "avatar_signed_id")
-      user.update!(avatar: signed_id)
-      { user: account_user_hash(user.reload) }
+      access = user.accesses.find_by!(board_id: required_identifier_argument(arguments, "board_id"))
+      involvement = required_string_argument(arguments, "involvement")
+      raise Mcp::Toolbox::Error.new("Invalid involvement", code: -32602) unless Access.involvements.key?(involvement)
+
+      access.update!(involvement: involvement)
+      { involvement: access.involvement }
     end
   end
 
   def account_settings_show(arguments)
     with_account(required_account_identifier(arguments)) do |account, user|
-      { account: account_hash(account, user) }
+      { account: account_hash(account, user), created_at: account.created_at.utc.iso8601, auto_postpone_period_in_days: account.entropy.auto_postpone_period_in_days }
     end
   end
 
@@ -239,8 +248,8 @@ module Mcp::Toolbox::Parity
         board.accesses.find_or_create_by!(user: member).update!(involvement: involvement)
       else
         raise Mcp::Toolbox::Error.new("Cannot revoke individual access while all-account access is enabled", code: -32602) if board.all_access?
+        raise Mcp::Toolbox::Error.new("Cannot remove yourself", code: -32602) if member == user
         board.accesses.find_by(user: member)&.destroy!
-        board.clean_inaccessible_data_for(member)
       end
 
       access = board.accesses.find_by(user: member)
@@ -261,8 +270,21 @@ module Mcp::Toolbox::Parity
         attributes[:all_access] = boolean_argument(arguments, "all_access")
       end
       attributes[:public_description] = rich_text(optional_string_argument(arguments, "public_description"), board) if arguments.key?("public_description")
-      raise Mcp::Toolbox::Error.new("No board settings supplied", code: -32602) if attributes.empty?
-      board.update!(attributes)
+      if attributes.empty? && !arguments.key?("user_ids")
+        raise Mcp::Toolbox::Error.new("No board settings supplied", code: -32602)
+      end
+      board.with_lock do
+        board.update!(attributes)
+        if arguments.key?("user_ids")
+          ids = string_array_argument(arguments["user_ids"], "user_ids").uniq
+          members = board.account.users.active.where(id: ids).to_a
+          if board.all_access? || !ids.include?(user.id) || members.map(&:id).sort != ids.sort
+            raise Mcp::Toolbox::Error.new("Choose active members including yourself for a private board", code: -32602)
+          end
+          existing = board.users.to_a
+          board.accesses.revise(granted: members - existing, revoked: existing - members)
+        end
+      end
       { board: board_hash(board), published: board.published? }
     end
   end
@@ -343,6 +365,14 @@ module Mcp::Toolbox::Parity
   end
 
   private
+    def editable_user(user, arguments)
+      return user unless arguments.key?("user_id")
+
+      member = user.account.users.active.find(required_identifier_argument(arguments, "user_id"))
+      raise ActiveRecord::RecordNotFound unless user.can_change?(member)
+      member
+    end
+
     def visible_notifications(user)
       user.notifications.where(card_id: user.accessible_cards.published.select(:id))
     end

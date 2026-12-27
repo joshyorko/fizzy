@@ -26,7 +26,7 @@ class Mcp::Toolbox
     tag_create tag_update tag_delete board_access_update board_update board_publish board_unpublish
     user_preferences_update step_delete comment_delete column_delete card_delete
     board_delete column_reorder card_publish card_reopen card_read_state card_tag_remove card_image_assign card_image_remove
-    user_profile_update user_avatar_assign user_avatar_remove
+    board_involvement user_profile_update user_avatar_remove
   ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
   CARD_INDEX_VALUES = %w[ all maybe closed not_now stalled postponing_soon golden ].freeze
@@ -34,28 +34,16 @@ class Mcp::Toolbox
 
   class << self
     def confirmation_required?(name, arguments)
-      arguments = arguments.stringify_keys if arguments.respond_to?(:stringify_keys)
-      arguments = {} unless arguments.is_a?(Hash)
-
-      case name.to_s
-      when /\A.+_delete\z/, "delete_card_image", "delete_user_avatar", "card_image_remove", "user_avatar_remove"
-        true
-      when "tag_update"
-        true
-      when "board_publish", "board_unpublish", "card_publish", "card_publish_draft"
-        true
-      when "board_access_update", "board_involvement_update", "card_move_to_board"
-        true
+      case name
       when "board_create"
-        arguments["all_access"] == true
+        [ true, "true" ].include?(arguments["all_access"])
       when "board_update"
-        arguments.key?("all_access") || arguments.key?("public_description")
-      when "card_image_assign", "card_image_update"
-        arguments["image_signed_id"].present? || arguments["signed_id"].present?
-      when "user_avatar_assign", "user_avatar_update"
-        arguments["avatar_signed_id"].present? || arguments["signed_id"].present?
+        arguments.key?("all_access") || arguments.key?("public_description") || arguments.key?("user_ids")
       else
-        false
+        name.end_with?("_delete") || name.in?(%w[
+          card_image_remove card_image_assign user_avatar_remove tag_update board_publish board_unpublish
+          card_publish board_access_update card_move_to_board
+        ])
       end
     end
 
@@ -199,7 +187,7 @@ class Mcp::Toolbox
             card_id: string_schema("Card id or card number"),
             assignee_id: string_schema("User id of an active board member"),
             assigned: boolean_schema("Optional explicit assignment state: true to assign, false to unassign; omit to toggle")
-          }, required: [ "card_id", "assignee_id" ], destructive: true, idempotent: true, include_ui: include_ui),
+          }, required: [ "card_id", "assignee_id" ], destructive: true, include_ui: include_ui),
           write_tool("step_create", "Create checklist step", "Use this when the user wants to add a checklist step to a Fizzy card.", {
             account_id: string_schema("Account id or account slug"),
             card_id: string_schema("Card id or card number"),
@@ -234,7 +222,7 @@ class Mcp::Toolbox
             account_id: string_schema("Account id or account slug"),
             card_id: string_schema("Card id or card number"),
             body: rich_text_schema("Comment body")
-          }, required: [ "card_id", "body" ], destructive: true, include_ui: include_ui)
+          }, required: [ "card_id", "body" ], include_ui: include_ui)
         ] + workflow_definitions
       end
 
@@ -428,7 +416,7 @@ class Mcp::Toolbox
         when "notification_list"
           page_schema_for(:notifications, notification_schema)
         when "notification_mark_read", "notification_mark_unread", "notification_mark_all_read"
-          object_schema(updated: integer_schema("Number of notifications updated"))
+          object_schema(updated: { type: "integer", minimum: 0 })
         when "reaction_list"
           object_schema(reactions: array_of_schema(reaction_schema))
         when "reaction_create", "reaction_delete"
@@ -459,18 +447,14 @@ class Mcp::Toolbox
           object_schema(read: boolean_schema("Whether the card is read"))
         when "card_tag_remove"
           object_schema(tagged: boolean_schema("Whether the card remains tagged"))
-        when "card_image_assign"
-          object_schema(card: card_schema)
+        when "board_involvement"
+          object_schema(involvement: string_schema("Your board involvement"))
         when "notification_tray"
           object_schema(unread_count: { type: "integer", description: "Number of unread notifications" }, notifications: array_of_schema(notification_schema))
         when "user_profile_show", "user_profile_update", "user_show"
           object_schema(user: account_user_schema)
-        when "user_avatar_assign"
-          object_schema(user: account_user_schema)
-        when "user_avatar_remove"
-          object_schema(deleted: boolean_schema("Whether the avatar was removed"))
         when "account_settings_show"
-          object_schema(account: account_schema)
+          object_schema(account: account_schema, auto_postpone_period_in_days: { type: "integer" }, created_at: timestamp_schema("Account creation time"))
         else
           raise ArgumentError, "Missing output schema for #{name}"
         end
@@ -540,6 +524,7 @@ class Mcp::Toolbox
           url: string_schema("Board URL"),
           created_at: timestamp_schema("Board creation timestamp"),
           auto_postpone_period_in_days: { type: "integer", description: "Auto-postpone period in days" },
+          public_url: nullable_schema(string_schema("Published board URL")),
           public_description: string_schema("Public board description as HTML")
         })
       end
@@ -663,6 +648,7 @@ class Mcp::Toolbox
 
     @last_account_id = @access_token.account_id if @access_token.account_bound?
     @include_ui = include_ui
+    @edit_html = nil
     @card_previews = nil
     result public_send(name, arguments)
   end
@@ -776,9 +762,9 @@ class Mcp::Toolbox
   def card_show(arguments)
     with_found_card(arguments) do |account, _user, card|
       @card_previews = card_previews(card) if @include_ui
-      @edit_html = card.description.to_s if @include_ui && @access_token.write? && !self.class.read_only_mode?
+      @edit_html = card.description.body&.to_html.to_s if @include_ui && @access_token.write? && !self.class.read_only_mode?
       {
-        card: card_hash(account, card).except(:description_html),
+        card: card_hash(account, card),
         text: card.description.to_plain_text,
         metadata: card_metadata(account, card)
       }
@@ -980,7 +966,7 @@ class Mcp::Toolbox
         "fizzy/capabilities" => { write: @access_token.write? && !self.class.read_only_mode? }
       }
       meta["fizzy/previews"] = @card_previews if @card_previews.present?
-      meta["fizzy/editHtml"] = @edit_html if @edit_html.present? && @include_ui && @access_token.write? && !self.class.read_only_mode?
+      meta["fizzy/editHtml"] = @edit_html if !@edit_html.nil? && @include_ui && @access_token.write? && !self.class.read_only_mode?
       meta["fizzy/context"] = { account_id: @last_account_id } if @last_account_id.present?
 
       {
@@ -1209,9 +1195,9 @@ class Mcp::Toolbox
       value = arguments[key]
 
       case value
-      when true
+      when true, "true"
         true
-      when false
+      when false, "false"
         false
       else
         raise Error.new("#{key} must be a boolean", code: -32602)
@@ -1398,7 +1384,8 @@ class Mcp::Toolbox
         url: @url_context.board_url(board, script_name: board.account.slug),
         created_at: board.created_at.utc.iso8601,
         auto_postpone_period_in_days: board.auto_postpone_period_in_days,
-        public_description: board.public_description.to_s
+        public_url: board.published? ? @url_context.published_board_url(board) : nil,
+        public_description: board.published? || Current.user.can_administer_board?(board) ? board.public_description.to_s : ""
       }
     end
 

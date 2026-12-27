@@ -199,12 +199,12 @@
   function parseToolPayload(toolResult) {
     if (!toolResult || typeof toolResult !== "object") return null;
 
+    const responseAccountId = toolResult._meta && toolResult._meta["fizzy/context"] && toolResult._meta["fizzy/context"].account_id;
+    if (responseAccountId) setAccountId(responseAccountId);
+
     if (toolResult._meta && toolResult._meta["fizzy/capabilities"]) {
       state.canWrite = Boolean(toolResult._meta["fizzy/capabilities"].write);
     }
-
-    const responseAccountId = toolResult._meta && toolResult._meta["fizzy/context"] && toolResult._meta["fizzy/context"].account_id;
-    if (responseAccountId) setAccountId(responseAccountId);
 
     if (toolResult.isError) {
       const errText = toolResult.content && toolResult.content[0] && toolResult.content[0].text;
@@ -238,6 +238,11 @@
 
   function clearAccountData() {
     state.contextVersion += 1;
+    state.draggedCardId = null;
+    state.uploadPreview = null;
+    state.filterStatus = "all";
+    state.filterQuery = "";
+    state.banner = null;
     state.canWrite = false;
     state.board = null;
     state.columns = [];
@@ -354,7 +359,8 @@
   }
 
   async function handleMoveCard(card, moveValue) {
-    if (!state.canWrite || !card || !moveValue) return;
+    if (state.busy || !state.canWrite || !card || !moveValue) return;
+    const contextVersion = state.contextVersion;
     const args = { card_id: card.id };
     if (state.accountId) args.account_id = state.accountId;
 
@@ -376,6 +382,7 @@
     if (state.selectedCard && state.selectedCard.id === card.id) state.selectedCard = optimistic;
     render();
     const payload = await callTool("move_card", args);
+    if (contextVersion !== state.contextVersion) return;
     if (payload && payload.card) {
       if (state.selectedCard && state.selectedCard.id === card.id) state.selectedCard = payload.card;
       upsertCardInList(payload.card);
@@ -411,6 +418,8 @@
     const payload = await callTool("card_update", { account_id: state.accountId, card_id: card.id, description: html });
     if (payload && payload.card) {
       state.descriptionDraftByCard.delete(card.id);
+      state.editHtmlByCard.set(card.id, html);
+      state.uploadPreview = null;
       state.selectedCard = payload.card;
       upsertCardInList(payload.card);
       state.banner = { kind: "ok", text: "Description saved" };
@@ -418,7 +427,7 @@
     }
   }
 
-  async function handleUploadAttachment(file, textarea, preview) {
+  async function handleUploadAttachment(file, textarea) {
     if (!state.canWrite || !state.board || !file) return;
     const accountId = state.accountId;
     const boardId = state.board.id;
@@ -436,30 +445,32 @@
       for (let offset = 0; offset < bytes.length; offset += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
       }
-      if (previewable) {
-        preview.src = `data:${file.type};base64,${binary}`;
-        preview.hidden = false;
-      }
+      if (!state.canWrite || state.accountId !== accountId || state.board?.id !== boardId || state.selectedCard?.id !== cardId) return;
+      const encoded = btoa(binary);
+      state.uploadPreview = null;
       const uploaded = await callTool("attachment_create", {
         account_id: accountId,
         board_id: boardId,
         filename: file.name,
         content_type: file.type || "application/octet-stream",
-        content_base64: btoa(binary)
+        content_base64: encoded
       });
       if (uploaded && uploaded.embed && state.accountId === accountId && state.board && state.board.id === boardId && cardId) {
+        if (previewable) state.uploadPreview = { cardId, src: `data:${file.type};base64,${encoded}` };
         const currentDraft = state.descriptionDraftByCard.get(cardId) || "";
         state.descriptionDraftByCard.set(cardId, `${currentDraft}\n${uploaded.embed}`);
         state.banner = { kind: "ok", text: "Attachment uploaded and added to the draft." };
         render();
       }
-    } finally {
-      preview.hidden = true;
+    } catch {
+      if (state.accountId !== accountId) return;
+      state.banner = { kind: "error", text: "Could not read that file. Attach it in the conversation instead." };
+      render();
     }
   }
 
   function renderCreateForm(columnId) {
-    const draftKey = columnId || "board";
+    const draftKey = state.board.id + ":" + (columnId || "board");
     const draft = state.createDraftsByColumn.get(draftKey) || { title: "", description: "" };
     const form = el("div", "fizzy-create-form");
     const title = el("input", "fizzy-search");
@@ -527,10 +538,6 @@
     board.appendChild(toolbar);
     const visible = filteredCards();
     const columns = state.columns;
-    if (columns.length === 0) {
-      board.appendChild(el("div", "fizzy-empty", "This board has no workflow columns."));
-      return board;
-    }
     const lanes = [
       ...columns.map((column) => ({ key: `column:${column.id}`, label: column.name, column })),
       ...SYSTEM_COLUMNS.map((system) => ({ key: `system:${system.key}`, label: system.label, system }))
@@ -545,11 +552,14 @@
       lane.addEventListener("dragover", (event) => event.preventDefault());
       lane.addEventListener("drop", (event) => {
         event.preventDefault();
-        const card = state.cards.find((item) => item.id === event.dataTransfer.getData("text/fizzy-card-id"));
+        const id = state.draggedCardId;
+        state.draggedCardId = null;
+        if (!id || id !== event.dataTransfer?.getData("text/fizzy-card-id")) return;
+        const card = state.cards.find((item) => item.id === id);
         if (card && (!card.board || card.board.id === state.board?.id) && !cardsInLane(card, laneData)) handleMoveCard(card, key);
       });
       lane.appendChild(el("h2", "fizzy-lane__title", `${label} · ${visible.filter((card) => cardsInLane(card, laneData)).length}`));
-      if (column && state.canWrite) lane.appendChild(renderCreateForm(column.id));
+      if (state.canWrite && (column || key === "system:maybe")) lane.appendChild(renderCreateForm(column?.id));
       visible.filter((card) => cardsInLane(card, laneData)).forEach((card) => {
         const item = el("button", "fizzy-card-item");
         item.type = "button";
@@ -557,7 +567,12 @@
         item.dataset.cardId = card.id;
         item.style.setProperty("--card-accent", cardAccentColor(card));
         item.append(el("span", "fizzy-card-title", card.title), el("span", "fizzy-card-number", `#${card.number}`));
-        item.addEventListener("dragstart", (event) => event.dataTransfer.setData("text/fizzy-card-id", card.id));
+        item.addEventListener("dragstart", (event) => {
+          if (!state.canWrite || state.busy) return event.preventDefault();
+          state.draggedCardId = card.id;
+          event.dataTransfer.setData("text/fizzy-card-id", card.id);
+        });
+        item.addEventListener("dragend", () => { state.draggedCardId = null; });
         item.addEventListener("keydown", (event) => {
           if (!state.canWrite || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           const currentIndex = lanes.findIndex((candidate) => cardsInLane(card, candidate));
@@ -680,6 +695,11 @@
         render();
       }
     } else if (payload.board && Array.isArray(payload.columns)) {
+      if (state.board?.id !== payload.board.id) {
+        state.contextVersion++;
+        state.cards = [];
+        state.nextPage = null;
+      }
       state.board = payload.board;
       state.columns = payload.columns;
       state.selectedCard = null;
@@ -960,13 +980,15 @@
         fileInput.setAttribute("aria-label", "Attach a file to the description");
         const preview = el("img", "fizzy-upload-preview");
         preview.alt = "Selected attachment preview";
-        preview.hidden = true;
-        fileInput.addEventListener("change", () => handleUploadAttachment(fileInput.files?.[0], editor, preview));
+        fileInput.disabled = state.busy;
+        preview.hidden = state.uploadPreview?.cardId !== card.id;
+        if (!preview.hidden) preview.src = state.uploadPreview.src;
+        fileInput.addEventListener("change", () => handleUploadAttachment(fileInput.files?.[0], editor));
         const save = el("button", "fizzy-btn fizzy-btn--primary", "Save description");
         save.type = "button";
         save.disabled = state.busy;
         save.addEventListener("click", () => handleSaveDescription(card, editor.value));
-        descSection.append(editor, fileInput, preview, save);
+        descSection.append(editor, fileInput, preview, el("small", null, "If file selection is blocked, attach the file in chat."), save);
       }
       detail.appendChild(descSection);
     }

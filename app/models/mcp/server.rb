@@ -4,7 +4,8 @@ class Mcp::Server
   ].freeze
   CONFIRMATION_CHANGE_FIELDS = {
     "board_access_update" => %w[ access involvement ],
-    "board_update" => %w[ name all_access auto_postpone_period_in_days ],
+    "board_create" => %w[ name all_access ],
+    "board_update" => %w[ name all_access user_ids auto_postpone_period_in_days ],
     "tag_update" => %w[ title ]
   }.freeze
 
@@ -233,7 +234,7 @@ class Mcp::Server
     end
 
     def confirmation_account_id(arguments)
-      @access_token.account_id || arguments["account_id"]
+      @access_token.account_id || arguments["account_id"] || arguments["account_slug"]
     end
 
     def toolbox

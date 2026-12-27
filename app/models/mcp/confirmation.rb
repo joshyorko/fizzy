@@ -1,4 +1,6 @@
 class Mcp::Confirmation < ApplicationRecord
+  self.table_name = "mcp_confirmations"
+
   LIFETIME = 5.minutes
 
   class Invalid < StandardError; end

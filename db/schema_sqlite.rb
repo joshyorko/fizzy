@@ -398,6 +398,19 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_27_120000) do
     t.index ["identity_id"], name: "index_magic_links_on_identity_id"
   end
 
+  create_table "mcp_confirmations", id: :uuid, force: :cascade do |t|
+    t.uuid "access_token_id", null: false
+    t.uuid "identity_id", null: false
+    t.string "account_key", limit: 255, null: false
+    t.string "tool_name", limit: 255, null: false
+    t.string "arguments_digest", limit: 64, null: false
+    t.datetime "expires_at", null: false
+    t.datetime "consumed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "index_mcp_confirmations_on_expires_at"
+  end
+
   create_table "mentions", id: :uuid, force: :cascade do |t|
     t.uuid "account_id", null: false
     t.datetime "created_at", null: false
@@ -443,19 +456,6 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_27_120000) do
     t.index ["user_id", "card_id"], name: "index_notifications_on_user_id_and_card_id", unique: true
     t.index ["user_id", "read_at", "updated_at"], name: "index_notifications_on_user_id_and_read_at_and_updated_at", order: { read_at: :desc, updated_at: :desc }
     t.index ["user_id"], name: "index_notifications_on_user_id"
-  end
-
-  create_table "mcp_confirmations", id: :uuid, force: :cascade do |t|
-    t.uuid "access_token_id", null: false
-    t.uuid "identity_id", null: false
-    t.string "account_key", limit: 255, null: false
-    t.string "tool_name", limit: 255, null: false
-    t.string "arguments_digest", limit: 64, null: false
-    t.datetime "expires_at", null: false
-    t.datetime "consumed_at"
-    t.datetime "created_at", null: false
-    t.datetime "updated_at", null: false
-    t.index ["expires_at"], name: "index_mcp_confirmations_on_expires_at"
   end
 
   create_table "oauth_clients", id: :uuid, force: :cascade do |t|

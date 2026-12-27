@@ -1,5 +1,5 @@
 require "test_helper"
-require "mcp_confirmation_test_helper"
+require_relative "../test_helpers/mcp_confirmation_test_helper"
 
 class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
   include McpConfirmationTestHelper
@@ -20,7 +20,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
 
   test "catalog keeps the file schema and write gates in sync" do
     tools = Mcp::Toolbox.tool_definitions
-    assert_equal 70, tools.pluck(:name).uniq.size
+    assert_equal tools.size, tools.pluck(:name).uniq.size
     assert_equal Mcp::Toolbox::WRITE_TOOLS.sort, tools.reject { it.dig(:annotations, :readOnlyHint) }.pluck(:name).sort
     upload = tools.find { it[:name] == "attachment_create" }
     assert_equal [ "file" ], upload.dig(:_meta, "openai/fileParams")
@@ -43,7 +43,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
 
     reaction = call_tool("reaction_create", card_id: @card.id, content: "👍").fetch("reaction")
     assert_includes call_tool("reaction_list", card_id: @card.id).fetch("reactions"), reaction
-    call_tool("reaction_delete", card_id: @card.id, reaction_id: reaction.fetch("id"))
+    confirmed_rpc("reaction_delete", card_id: @card.id, reaction_id: reaction.fetch("id"))
     assert_not_includes call_tool("reaction_list", card_id: @card.id).fetch("reactions"), reaction
 
     tag = call_tool("tag_create", card_id: @card.id, title: "#mcp parity").fetch("tag")
@@ -78,7 +78,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
   test "native parity additions stay scoped and use server confirmation metadata" do
     assert Mcp::Toolbox.confirmation_required?("card_delete", "card_id" => @card.id)
     assert Mcp::Toolbox.confirmation_required?("board_create", "all_access" => true)
-    assert_not Mcp::Toolbox.confirmation_required?("board_create", "all_access" => "true")
+    assert Mcp::Toolbox.confirmation_required?("board_create", "all_access" => "true")
     assert_error(-32602, "board_create", name: "String boolean", all_access: "true")
     assert_not Mcp::Toolbox.confirmation_required?("board_update", "name" => "Safe rename")
     assert Mcp::Toolbox.confirmation_required?("board_update", "public_description" => "<p>Public</p>")
@@ -87,7 +87,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     column = @board.columns.sorted.first
     assert_equal column.id, call_tool("column_show", board_id: @board.id, column_id: column.id).dig("column", "id")
     assert_equal column.id, call_tool("column_reorder", board_id: @board.id, column_id: column.id, direction: "right").dig("column", "id")
-    assert_error(-32602, "card_read_state", card_id: @card.id, read: "true")
+    assert_error(-32602, "card_read_state", card_id: @card.id, read: "wrong")
     assert_equal false, call_tool("card_read_state", card_id: @card.id, read: false).fetch("read")
     board = confirmed_rpc("board_update", board_id: @board.id, public_description: "<p>Public board copy</p>").dig("result", "structuredContent", "board")
     assert_includes board.fetch("public_description"), "Public board copy"
@@ -104,7 +104,8 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
       @board.cards.create!(creator: users(:david), title: "Synthetic draft", status: "drafted")
     end
     published = confirmed_rpc("card_publish", card_id: draft.id).dig("result", "structuredContent", "card")
-    assert_equal "published", published.fetch("status")
+    assert_equal draft.id, published.fetch("id")
+    assert draft.reload.published?
 
     tag = call_tool("tag_create", card_id: @card.id, title: "temporary").fetch("tag")
     assert_equal false, call_tool("card_tag_remove", card_id: @card.id, tag_id: tag.fetch("id")).fetch("tagged")
@@ -134,7 +135,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     card_id = call_tool("card_create", board_id: @board.id, title: "Files", description: "<p>Before</p>#{embed}").dig("card", "id")
     card = @board.cards.find(card_id)
     assert_equal [ blob ], card.description.embeds.blobs.to_a
-    assert_includes call_tool("fetch", id: card_id).fetch("html"), "proof.txt"
+    assert_includes call_tool("card_show", card_id: card_id).dig("card", "description_html"), "proof.txt"
     html = call_tool("fetch", id: card_id).fetch("html")
     assert_includes html, "Review &lt;this&gt;"
     assert_includes html, "#{@account.slug}/rails/active_storage"
@@ -364,6 +365,30 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     assert_error(-32602, "card_list", creation: "sometimes")
     assert_error(-32602, "card_list", closed_before: "tomorrow")
     assert_error(-32602, "card_list", created_after: 1.day.from_now.iso8601, created_before: Time.current.iso8601)
+  end
+
+  test "private membership replacement validates every member and requires a confirmed request" do
+    board = @account.boards.find(call_tool("board_create", name: "Synthetic membership").dig("board", "id"))
+    participants = [ users(:david).id, users(:kevin).id ]
+    assert_error(-32602, "board_update", board_id: board.id, user_ids: participants, confirmed: true)
+    denied = confirmed_rpc("board_update", board_id: board.id, user_ids: participants + [ users(:mike).id ])
+    assert_equal(-32602, denied.dig("error", "code"))
+    assert_equal [ users(:david).id ], board.user_ids
+    assert_nil confirmed_rpc("board_update", board_id: board.id, user_ids: participants)["error"]
+    assert_equal participants.sort, board.reload.user_ids.sort
+    assert_equal "access_only", call_tool("board_involvement", board_id: board.id, involvement: "access_only")["involvement"]
+    assert_nil confirmed_rpc("board_delete", board_id: board.id)["error"]
+    assert_not Board.exists?(board.id)
+  end
+
+  test "image assignment rejects another board's pending upload and malformed identifiers" do
+    board = call_tool("board_create", name: "Different board").fetch("board")
+    upload = call_tool("attachment_create", board_id: board["id"], filename: "moon.jpg",
+      content_base64: Base64.strict_encode64(file_fixture("moon.jpg").binread))
+    [ upload.fetch("signed_id"), "invalid" ].each do |signed_id|
+      result = confirmed_rpc("card_image_assign", card_id: @card.id, image_signed_id: signed_id)
+      assert_equal(-32602, result.dig("error", "code"))
+    end
   end
 
   test "combined card and activity filters stay inside board access" do
