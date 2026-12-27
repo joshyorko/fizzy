@@ -243,15 +243,19 @@ class Mcp::Toolbox
           tools << read_tool("fizzy_open", "Open in Fizzy", "Open an authorized Fizzy link.", { url: string_schema("HTTPS URL") }, required: [ "url" ])
         end
         tools.each do |tool|
-          tool[:_meta][:ui] = { visibility: [ "app" ] }
-          next unless tool[:name].in?(%w[ fizzy_launch fizzy_open ])
-
-          entries = if tool[:name] == "fizzy_launch"
+          entries = case tool[:name]
+          when "fizzy_launch"
             [ { type: "global" }, { type: "thread" } ]
-          else
+          when "fizzy_open"
             [ { type: "deepLink", patterns: %w[ boards cards ].map { |kind| "#{Mcp::Apps.origin}/*/#{kind}/*" } } ]
+          else
+            tool[:_meta][:ui] = { visibility: [ "app" ] }
+            next
           end
-          tool[:_meta][:ui][:resourceUri] = Mcp::Apps::LAUNCH_URI
+
+          # ChatGPT rejects widget templates on app-only tools during discovery.
+          tool[:_meta][:ui] = { resourceUri: Mcp::Apps::LAUNCH_URI, visibility: %w[ model app ] }
+          tool[:_meta]["openai/outputTemplate"] = Mcp::Apps::LAUNCH_URI
           tool[:_meta]["openai/ui"] = { entrypoints: entries }
           tool[:icons] = [ { src: "#{Mcp::Apps.origin}/app-icon-192.png", mimeType: "image/png" } ] if Mcp::Apps.origin
         end
