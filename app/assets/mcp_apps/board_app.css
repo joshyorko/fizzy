@@ -251,9 +251,83 @@ html, body {
   gap: 12px;
 }
 
+.fizzy-kanban {
+  display: flex;
+  flex-flow: row nowrap;
+  gap: 12px;
+  overflow-x: auto;
+  align-items: start;
+  padding: 2px 2px 12px;
+  touch-action: pan-x pan-y;
+}
+
+.fizzy-lane {
+  flex: 0 0 min(80vw, 340px);
+  min-width: 250px;
+  max-height: min(68vh, 760px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--fz-border);
+  border-radius: var(--fz-radius);
+  background: var(--fz-surface);
+}
+
+.fizzy-lane__title {
+  margin: 0;
+  font-size: 13px;
+  position: sticky;
+  top: -10px;
+  z-index: 1;
+  padding: 8px 2px;
+  background: var(--fz-surface);
+}
+
+.fizzy-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fizzy-editor {
+  width: 100%;
+  min-height: 96px;
+  padding: 8px 10px;
+  border: 1px solid var(--fz-border);
+  border-radius: var(--fz-radius-sm);
+  background: var(--fz-bg);
+  color: var(--fz-ink);
+  font: 12px/1.45 var(--fz-mono);
+  resize: vertical;
+}
+
+.fizzy-upload-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  border-radius: var(--fz-radius-sm);
+}
+
+.fizzy-file-input {
+  width: 100%;
+  color: var(--fz-ink-muted);
+  font-size: 12px;
+}
+
 :root[data-display-mode="fullscreen"] .fizzy-workspace--split {
   grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
   align-items: start;
+}
+
+:root[data-display-mode="fullscreen"] .fizzy-kanban {
+  --lane-width: min(31vw, 380px);
+}
+
+:root[data-display-mode="fullscreen"] .fizzy-lane {
+  flex-basis: max(270px, var(--lane-width));
 }
 
 .fizzy-card-list {
@@ -491,4 +565,42 @@ html, body {
   text-align: center;
   color: var(--fz-ink-muted);
   font-size: 13px;
+}
+
+.fizzy-board-toolbar {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+@media (max-width: 520px) {
+  .fizzy-app {
+    padding: 10px;
+  }
+
+  .fizzy-header {
+    align-items: flex-start;
+  }
+
+  .fizzy-actions {
+    width: 100%;
+  }
+
+  .fizzy-kanban {
+    --lane-width: 86vw;
+  }
+
+  .fizzy-lane {
+    min-width: 0;
+    flex-basis: var(--lane-width, 86vw);
+    max-height: 60vh;
+  }
+
+  .fizzy-move-row > .fizzy-select {
+    flex: 1 1 180px;
+    min-width: 0;
+  }
+
+  .fizzy-editor {
+    min-height: 120px;
+  }
 }

@@ -191,7 +191,7 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert tools.any? { |tool| tool["name"] == "board_create" }
     assert_equal [ "read", "write" ], column_update.dig("securitySchemes", 0, "scopes")
     assert_equal false, column_update.dig("annotations", "readOnlyHint")
-    assert_equal false, column_update.dig("annotations", "destructiveHint")
+    assert_equal true, column_update.dig("annotations", "destructiveHint")
     assert_equal [ "account_id", "board_id", "column_id" ], column_update.dig("inputSchema", "required")
     assert_nil column_update.dig("inputSchema", "anyOf")
     assert_includes column_update.dig("inputSchema", "properties", "color", "description"), "Aqua"

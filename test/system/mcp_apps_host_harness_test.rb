@@ -30,6 +30,34 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "fullscreen attachment editor preserves existing Action Text embeds and uploads a new file" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "moon.jpg", content_type: "image/jpeg")
+      @card.update!(description: %(<p>Keep this attachment</p><action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
+    end
+
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Fullscreen"
+      editor = find("textarea[aria-label='Edit card description HTML']")
+      assert_includes editor.value, "action-text-attachment"
+      editor.fill_in(with: editor.value.sub("Keep this attachment", "Keep this attachment and edit text"))
+      click_button "Save description"
+      assert_text "Description saved"
+      find("input[type='file']").set(file_fixture("moon.jpg").to_s)
+      assert_text "Attachment uploaded and added to the draft."
+      assert_selector "img.fizzy-upload-preview" do |image|
+        image.evaluate_script("this.complete && this.naturalWidth > 0")
+      end
+      click_button "Save description"
+      assert_text "Description saved"
+    end
+
+    assert_equal 2, @card.reload.description.embeds.blobs.count
+    assert_includes @card.description.to_plain_text, "Keep this attachment and edit text"
+  end
+
   test "ChatGPT globals can supply the initial card without a tool result notification" do
     boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
     within_frame("mcp-app-frame") do
@@ -81,14 +109,38 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Step completed"
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").checked?
 
+      click_button "Fullscreen"
+      assert_selector ".fizzy-lane .fizzy-card-item[data-card-id='#{@card.id}']"
+      page.execute_script(<<~JS, @card.id)
+        const cardId = arguments[0];
+        const card = document.querySelector(`.fizzy-card-item[data-card-id="${cardId}"]`);
+        const source = card.closest(".fizzy-lane");
+        const lane = Array.from(document.querySelectorAll(".fizzy-lane")).find((candidate) => candidate !== source);
+        const transfer = new DataTransfer();
+        transfer.setData("text/fizzy-card-id", cardId);
+        card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer }));
+        lane.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer }));
+      JS
+      assert_text "Moved ##{@card.number} to"
+
       # Move card to Done via live /mcp tools/call through host bridge
       select "Done", from: "fizzy-move-select"
       click_button "Move"
       assert_text "Moved ##{@card.number} to Done"
 
-      # Request fullscreen via supported host capability
-      click_button "Fullscreen"
       assert_button "Exit fullscreen"
+      assert_selector ".fizzy-kanban"
+      assert_selector ".fizzy-lane", minimum: 1
+
+      within all(".fizzy-lane").first do
+        fill_in "New card title", with: "Widget inline card"
+        click_button "Add card"
+      end
+      assert_text "Created #"
+      find("textarea[aria-label='Edit card description HTML']").fill_in(with: "<p>Created from the fullscreen widget</p>")
+      click_button "Save description"
+      assert_text "Description saved"
+      assert_text "Created from the fullscreen widget"
     end
 
     assert @step.reload.completed?
@@ -141,6 +193,38 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert find("select[aria-label='Move card to column']").disabled?
       assert find("button", text: "Move").disabled?
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
+      assert_no_selector "[draggable=true], .fizzy-file-input, .fizzy-editor"
+    end
+  end
+
+  test "failed optimistic move rolls back and a new account context clears previous cards" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      click_button "Fullscreen"
+      assert_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+    end
+    page.execute_script("window.__failToolName = 'move_card'")
+    within_frame("mcp-app-frame") do
+      source_column_id = @card.column_id
+      destination = all(".fizzy-lane").find { |lane| lane["data-column-id"] != source_column_id }
+      move_select = destination.find("select")
+      move_select.find("option[value='#{@card.id}']").select_option
+      assert_text "Synthetic move failure"
+      assert_equal source_column_id, find(".fizzy-card-item[data-card-id='#{@card.id}']").ancestor(".fizzy-lane")["data-column-id"]
+    end
+
+    page.execute_script(<<~JS)
+      window.__appFrame.contentWindow.postMessage({
+        jsonrpc: "2.0",
+        method: "ui/notifications/tool-input",
+        params: { arguments: { account_id: "synthetic-other-account" } }
+      }, "*");
+    JS
+    within_frame("mcp-app-frame") do
+      assert_no_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+      assert_no_text @card.title
     end
   end
 
@@ -150,13 +234,13 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       rails_server.boot
       start_host_server(rails_host: rails_server.host, rails_port: rails_server.port, token: token, available_display_modes: available_display_modes)
 
-      visit "http://127.0.0.1:#{@host_port}/host"
+      visit "http://#{rails_server.host}:#{@host_port}/host"
       wait_until_host_ready
     end
 
     def start_host_server(rails_host:, rails_port:, token:, available_display_modes:)
       stop_host_server
-      @host_tcp = TCPServer.new("127.0.0.1", 0)
+      @host_tcp = TCPServer.new(rails_host, 0)
       @host_port = @host_tcp.addr[1]
       host_html = build_host_html(available_display_modes: available_display_modes)
 
@@ -305,6 +389,14 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                 }, "*");
               } else if (msg.method === "tools/call") {
                 window.__hostLog.push("tools/call:" + msg.params.name);
+                if (window.__failToolName === msg.params.name) {
+                  window.__failToolName = null;
+                  iframe.contentWindow.postMessage({
+                    jsonrpc: "2.0", id: msg.id,
+                    result: { isError: true, content: [{ text: "Synthetic move failure" }] }
+                  }, "*");
+                  return;
+                }
                 const rpc = await callMcp("tools/call", msg.params);
                 if (rpc.error) {
                   iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, error: rpc.error }, "*");

@@ -109,6 +109,29 @@ class McpAppsControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, response.parsed_body.dig("result", "_meta", "fizzy/capabilities", "write")
   end
 
+  test "canonical edit data is private to writable UI calls and follows server read-only mode" do
+    card = cards(:logo)
+    card.update!(description: "<p>Keep <strong>formatting</strong></p>")
+    params = { name: "card_show", arguments: { account_id: @account_id, card_id: card.id } }
+    previous = ENV["FIZZY_MCP_READ_ONLY"]
+
+    post_modern "tools/call", params: params, token: @write_token, ui: true
+    result = response.parsed_body.fetch("result")
+    assert_equal card.reload.description.body.to_html, result.dig("_meta", "fizzy/editHtml")
+    assert_not_includes result.except("_meta").to_json, "fizzy/editHtml"
+
+    post_modern "tools/call", params: params, token: @write_token, ui: false
+    assert_nil response.parsed_body.dig("result", "_meta", "fizzy/editHtml")
+
+    ENV["FIZZY_MCP_READ_ONLY"] = "true"
+    post_modern "tools/call", params: params, token: @write_token, ui: true
+    meta = response.parsed_body.fetch("result").fetch("_meta")
+    assert_equal false, meta.dig("fizzy/capabilities", "write")
+    assert_nil meta["fizzy/editHtml"]
+  ensure
+    ENV["FIZZY_MCP_READ_ONLY"] = previous
+  end
+
   test "unknown ui resource uri fails cleanly on modern and legacy protocols" do
     post_modern "resources/read", params: { uri: "ui://fizzy/does-not-exist" }, token: @write_token, ui: true
     assert_response :success

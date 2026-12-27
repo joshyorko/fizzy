@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.2].define(version: 2026_10_19_160000) do
+ActiveRecord::Schema[8.2].define(version: 2026_12_27_120000) do
   create_table "accesses", id: :uuid, force: :cascade do |t|
     t.datetime "accessed_at"
     t.uuid "account_id", null: false
@@ -396,6 +396,19 @@ ActiveRecord::Schema[8.2].define(version: 2026_10_19_160000) do
     t.index ["code"], name: "index_magic_links_on_code", unique: true
     t.index ["expires_at"], name: "index_magic_links_on_expires_at"
     t.index ["identity_id"], name: "index_magic_links_on_identity_id"
+  end
+
+  create_table "mcp_confirmations", id: :uuid, force: :cascade do |t|
+    t.uuid "access_token_id", null: false
+    t.uuid "identity_id", null: false
+    t.string "account_key", limit: 255, null: false
+    t.string "tool_name", limit: 255, null: false
+    t.string "arguments_digest", limit: 64, null: false
+    t.datetime "expires_at", null: false
+    t.datetime "consumed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["expires_at"], name: "index_mcp_confirmations_on_expires_at"
   end
 
   create_table "mentions", id: :uuid, force: :cascade do |t|
