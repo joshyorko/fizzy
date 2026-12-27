@@ -16,11 +16,15 @@ class Mcp::Toolbox
 
   include Attachments
   include Workflows
+  include Parity
   extend WorkflowCatalog
 
   WRITE_TOOLS = %w[
     column_update card_create card_update move_card comment_create card_assign step_update step_create
     attachment_create board_create column_create card_move_to_board comment_update card_watch card_pin
+    notification_mark_read notification_mark_unread notification_mark_all_read reaction_create reaction_delete
+    tag_create tag_update tag_delete board_access_update board_update board_publish board_unpublish
+    user_preferences_update step_delete comment_delete column_delete card_delete
   ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
   CARD_INDEX_VALUES = %w[ all maybe closed not_now stalled postponing_soon golden ].freeze
@@ -382,6 +386,24 @@ class Mcp::Toolbox
           })
         when "comment_create", "comment_update"
           object_schema(comment: comment_schema)
+        when "notification_list"
+          page_schema_for(:notifications, notification_schema)
+        when "notification_mark_read", "notification_mark_unread", "notification_mark_all_read"
+          object_schema(updated: integer_schema("Number of notifications updated"))
+        when "reaction_list"
+          object_schema(reactions: array_of_schema(reaction_schema))
+        when "reaction_create", "reaction_delete"
+          object_schema(reaction: nullable_schema(reaction_schema))
+        when "tag_create", "tag_update", "tag_delete"
+          object_schema(tag: nullable_schema(tag_schema))
+        when "board_access_update"
+          object_schema(board: board_schema, access: nullable_schema(object_schema(user: user_summary_schema, involvement: string_schema("Board involvement"))))
+        when "board_update", "board_publish", "board_unpublish"
+          object_schema(board: nullable_schema(board_schema), published: boolean_schema("Whether the board is publicly published"))
+        when "user_preferences_show", "user_preferences_update"
+          object_schema(timezone_name: string_schema("IANA time zone"), bundle_email_frequency: string_schema("Notification email frequency"))
+        when "step_delete", "comment_delete", "column_delete", "card_delete"
+          object_schema(deleted: boolean_schema("Whether the resource was deleted"))
         else
           raise ArgumentError, "Missing output schema for #{name}"
         end
@@ -527,6 +549,14 @@ class Mcp::Toolbox
           created_at: timestamp_schema("Comment creation timestamp"),
           updated_at: timestamp_schema("Comment update timestamp")
         })
+      end
+
+      def notification_schema
+        object_schema({ id: string_schema("Notification id"), read: boolean_schema("Whether read"), created_at: timestamp_schema("Notification timestamp"), card: card_schema, creator: user_summary_schema })
+      end
+
+      def reaction_schema
+        object_schema({ id: string_schema("Reaction id"), content: string_schema("Emoji or reaction text"), reacter: user_summary_schema, created_at: timestamp_schema("Reaction timestamp") })
       end
 
       def timestamp_schema(description)

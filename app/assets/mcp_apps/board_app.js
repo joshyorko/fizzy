@@ -35,6 +35,7 @@
     nextPage: null,
     selectedCard: null,
     commentsByCard: new Map(),
+    descriptionDraftByCard: new Map(),
     previewsByCard: new Map(),
     view: "loading",
     filterQuery: "",
@@ -330,6 +331,145 @@
     }
   }
 
+  async function handleCreateCard(title, description, columnId) {
+    if (!state.canWrite || !state.board || !title.trim()) return;
+    const payload = await callTool("card_create", {
+      account_id: state.accountId,
+      board_id: state.board.id,
+      title: title.trim(),
+      description: description || "",
+      ...(columnId ? { column_id: columnId } : {})
+    });
+    if (payload && payload.card) {
+      state.cards.unshift(payload.card);
+      state.selectedCard = payload.card;
+      state.banner = { kind: "ok", text: `Created #${payload.card.number}` };
+      render();
+    }
+  }
+
+  async function handleSaveDescription(card, html) {
+    if (!state.canWrite || !card) return;
+    const payload = await callTool("card_update", { account_id: state.accountId, card_id: card.id, description: html });
+    if (payload && payload.card) {
+      state.descriptionDraftByCard.delete(card.id);
+      state.selectedCard = payload.card;
+      upsertCardInList(payload.card);
+      state.banner = { kind: "ok", text: "Description saved" };
+      render();
+    }
+  }
+
+  async function handleUploadAttachment(file, textarea, preview) {
+    if (!state.canWrite || !state.board || !file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      state.banner = { kind: "error", text: "Attachments are limited to 10 MB." };
+      render();
+      return;
+    }
+    preview.src = URL.createObjectURL(file);
+    preview.hidden = false;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const uploaded = await callTool("attachment_create", {
+        account_id: state.accountId,
+        board_id: state.board.id,
+        filename: file.name,
+        content_type: file.type || "application/octet-stream",
+        content_base64: btoa(binary)
+      });
+      if (uploaded && uploaded.embed) {
+        textarea.value += `\n${uploaded.embed}`;
+        if (state.selectedCard) state.descriptionDraftByCard.set(state.selectedCard.id, textarea.value);
+        state.banner = { kind: "ok", text: "Attachment uploaded and added to the draft." };
+      }
+    } finally {
+      URL.revokeObjectURL(preview.src);
+      preview.hidden = true;
+      render();
+    }
+  }
+
+  function renderCreateForm(columnId) {
+    const form = el("form", "fizzy-create-form");
+    const title = el("input", "fizzy-search");
+    title.type = "text";
+    title.placeholder = "New card title";
+    title.setAttribute("aria-label", "New card title");
+    title.disabled = !state.canWrite || state.busy;
+    const description = el("textarea", "fizzy-editor");
+    description.placeholder = "Description (HTML accepted; Action Text attachments are preserved)";
+    description.setAttribute("aria-label", "New card description");
+    description.disabled = !state.canWrite || state.busy;
+    const create = el("button", "fizzy-btn fizzy-btn--primary", "Add card");
+    create.type = "submit";
+    create.disabled = !state.canWrite || state.busy;
+    form.append(title, description, create);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      handleCreateCard(title.value, description.value, columnId);
+    });
+    return form;
+  }
+
+  function renderKanban() {
+    const board = el("section", "fizzy-kanban");
+    const visible = filteredCards();
+    const columns = state.columns;
+    if (columns.length === 0) {
+      board.appendChild(el("div", "fizzy-empty", "This board has no workflow columns."));
+      return board;
+    }
+    columns.forEach((column) => {
+      const lane = el("section", "fizzy-lane");
+      lane.dataset.columnId = column.id;
+      lane.setAttribute("aria-label", `${column.name} column`);
+      lane.addEventListener("dragover", (event) => event.preventDefault());
+      lane.addEventListener("drop", (event) => {
+        event.preventDefault();
+        const card = state.cards.find((item) => item.id === event.dataTransfer.getData("text/fizzy-card-id"));
+        if (card && card.column?.id !== column.id) handleMoveCard(card, `column:${column.id}`);
+      });
+      lane.appendChild(el("h2", "fizzy-lane__title", `${column.name} · ${visible.filter((card) => card.column?.id === column.id).length}`));
+      if (state.canWrite) lane.appendChild(renderCreateForm(column.id));
+      visible.filter((card) => card.column?.id === column.id).forEach((card) => {
+        const item = el("button", "fizzy-card-item");
+        item.type = "button";
+        item.draggable = state.canWrite;
+        item.dataset.cardId = card.id;
+        item.style.setProperty("--card-accent", cardAccentColor(card));
+        item.append(el("span", "fizzy-card-title", card.title), el("span", "fizzy-card-number", `#${card.number}`));
+        item.addEventListener("dragstart", (event) => event.dataTransfer.setData("text/fizzy-card-id", card.id));
+        item.addEventListener("click", () => openCard(card));
+        lane.appendChild(item);
+      });
+      const fallback = el("select", "fizzy-select");
+      fallback.setAttribute("aria-label", `Move a card into ${column.name}`);
+      fallback.disabled = !state.canWrite || state.busy;
+      const prompt = document.createElement("option");
+      prompt.value = "";
+      prompt.textContent = "Move card here…";
+      fallback.appendChild(prompt);
+      visible.forEach((card) => {
+        const option = document.createElement("option");
+        option.value = card.id;
+        option.textContent = `#${card.number} ${card.title}`;
+        fallback.appendChild(option);
+      });
+      fallback.addEventListener("change", () => {
+        const card = state.cards.find((item) => item.id === fallback.value);
+        if (card) handleMoveCard(card, `column:${column.id}`);
+      });
+      lane.appendChild(fallback);
+      board.appendChild(lane);
+    });
+    return board;
+  }
+
   async function handleToggleStep(card, step) {
     if (!state.canWrite || !card || !step) return;
     const args = {
@@ -574,6 +714,7 @@
   function renderCardListPanel() {
     const panel = el("section", "fizzy-list-panel");
     const toolbar = el("div", "fizzy-toolbar");
+    if (state.canWrite && state.board) toolbar.appendChild(renderCreateForm(null));
     const list = el("div", "fizzy-card-list");
     list.style.marginTop = "10px";
 
@@ -665,7 +806,7 @@
     detail.appendChild(header);
 
     // Description (strictly sanitized)
-    if (card.description_html || card.description) {
+    if (card.description_html || card.description || state.canWrite) {
       const descSection = el("div", "fizzy-section");
       descSection.appendChild(el("div", "fizzy-section__label", "Description"));
       const rich = el("div", "fizzy-richtext");
@@ -680,6 +821,24 @@
         rich.appendChild(image);
       }
       descSection.appendChild(rich);
+      if (state.canWrite) {
+        const editor = el("textarea", "fizzy-editor");
+        editor.value = state.descriptionDraftByCard.has(card.id) ? state.descriptionDraftByCard.get(card.id) : (card.description_html || "");
+        editor.setAttribute("aria-label", "Edit card description HTML");
+        editor.addEventListener("input", () => state.descriptionDraftByCard.set(card.id, editor.value));
+        const fileInput = el("input", "fizzy-file-input");
+        fileInput.type = "file";
+        fileInput.setAttribute("aria-label", "Attach a file to the description");
+        const preview = el("img", "fizzy-upload-preview");
+        preview.alt = "Selected attachment preview";
+        preview.hidden = true;
+        fileInput.addEventListener("change", () => handleUploadAttachment(fileInput.files?.[0], editor, preview));
+        const save = el("button", "fizzy-btn fizzy-btn--primary", "Save description");
+        save.type = "button";
+        save.disabled = state.busy;
+        save.addEventListener("click", () => handleSaveDescription(card, editor.value));
+        descSection.append(editor, fileInput, preview, save);
+      }
       detail.appendChild(descSection);
     }
 
@@ -807,6 +966,13 @@
 
     if (state.view === "loading") {
       root.appendChild(el("div", "fizzy-empty", "Waiting for Fizzy tool data…"));
+      scheduleResizeNotification();
+      return;
+    }
+
+    if (state.displayMode === "fullscreen" && state.board) {
+      root.appendChild(renderKanban());
+      if (state.selectedCard) root.appendChild(renderCardDetailPanel(state.selectedCard));
       scheduleResizeNotification();
       return;
     }

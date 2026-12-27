@@ -44,7 +44,7 @@ module Mcp::Toolbox::WorkflowCatalog
         ), required: %w[ card_id pinned ], idempotent: true),
         read_tool("pin_list", "List pinned cards", "List your accessible pinned cards, newest pin first.", account.merge(paging), required: %w[ account_id ]),
         read_tool("step_list", "List checklist steps", "Read the ordered checklist on a card.", card, required: %w[ card_id ])
-      ]
+      ] + parity_definitions
     end
 
     def upload_schema
@@ -61,6 +61,36 @@ module Mcp::Toolbox::WorkflowCatalog
         creator: user_summary_schema, board: board_schema, card_id: string_schema("Card id"),
         title: string_schema("Card title"), url: string_schema("Card or comment URL")
       )
+    end
+
+    def parity_definitions
+      account = { account_id: string_schema("Account id or account slug") }
+      board = account.merge(board_id: string_schema("Board id"))
+      card = account.merge(card_id: string_schema("Card id or card number"))
+      confirmation = boolean_schema("Must be true after the user explicitly confirms this operation")
+
+      [
+        read_tool("notification_list", "List notifications", "List the connected user's notifications, optionally filtered to unread.", account.merge(unread: boolean_schema("Only unread notifications"), page: page_schema, limit: integer_schema("Maximum results")), required: %w[ account_id ]),
+        write_tool("notification_mark_read", "Mark notification read", "Mark one of your notifications as read.", account.merge(notification_id: string_schema("Notification id")), required: %w[ account_id notification_id ], idempotent: true),
+        write_tool("notification_mark_unread", "Mark notification unread", "Mark one of your notifications as unread.", account.merge(notification_id: string_schema("Notification id")), required: %w[ account_id notification_id ], idempotent: true),
+        write_tool("notification_mark_all_read", "Mark all notifications read", "Mark all of your account notifications as read.", account, required: %w[ account_id ], idempotent: true),
+        read_tool("reaction_list", "List reactions", "List reactions on an accessible card or comment.", card.merge(comment_id: string_schema("Optional comment id")), required: %w[ card_id ]),
+        write_tool("reaction_create", "Add reaction", "Add an emoji reaction to an accessible card or comment.", card.merge(comment_id: string_schema("Optional comment id"), content: string_schema("Emoji or reaction text")), required: %w[ card_id content ], idempotent: true),
+        write_tool("reaction_delete", "Remove reaction", "Remove your own reaction from an accessible card or comment. Requires explicit confirmation.", card.merge(comment_id: string_schema("Optional comment id"), reaction_id: string_schema("Reaction id"), confirmed: confirmation), required: %w[ card_id reaction_id confirmed ], destructive: true),
+        write_tool("tag_create", "Create tag", "Create an account tag by applying it to an accessible card.", card.merge(title: string_schema("Tag title, with or without #")), required: %w[ card_id title ], idempotent: true),
+        write_tool("tag_update", "Rename tag", "Rename an account tag. Existing cards retain the tag. Requires explicit confirmation.", account.merge(tag_id: string_schema("Tag id"), title: string_schema("New tag title"), confirmed: confirmation), required: %w[ account_id tag_id title confirmed ], destructive: true, idempotent: true),
+        write_tool("tag_delete", "Delete unused tag", "Delete an unused account tag. Tags with card associations cannot be deleted. Requires explicit confirmation.", account.merge(tag_id: string_schema("Tag id"), confirmed: confirmation), required: %w[ account_id tag_id confirmed ], destructive: true),
+        write_tool("board_access_update", "Update board access", "Grant or revoke one active account member's access to a board. Requires explicit confirmation.", board.merge(user_id: string_schema("Active account member id"), access: string_schema("grant or revoke"), involvement: string_schema("access_only or watching"), confirmed: confirmation), required: %w[ account_id board_id user_id access confirmed ], destructive: true, idempotent: true),
+        write_tool("board_update", "Update board settings", "Update a board name, all-account access, or auto-postpone period. Access changes require explicit confirmation.", board.merge(name: string_schema("Board name"), all_access: boolean_schema("Whether all account members can access the board"), auto_postpone_period_in_days: { type: "integer", description: "Automatic postponement period in days" }, confirmed: confirmation), required: %w[ account_id board_id ], destructive: true, idempotent: true),
+        write_tool("board_publish", "Publish board", "Make this board publicly visible. Requires explicit confirmation.", board.merge(confirmed: confirmation), required: %w[ account_id board_id confirmed ], destructive: true, idempotent: true),
+        write_tool("board_unpublish", "Unpublish board", "Remove public access to this board. Requires explicit confirmation.", board.merge(confirmed: confirmation), required: %w[ account_id board_id confirmed ], destructive: true, idempotent: true),
+        read_tool("user_preferences_show", "Show user preferences", "Show the connected user's time zone and notification email frequency.", account, required: %w[ account_id ]),
+        write_tool("user_preferences_update", "Update user preferences", "Update the connected user's IANA time zone and/or notification email frequency.", account.merge(timezone_name: string_schema("IANA time zone name"), bundle_email_frequency: string_schema("never, every_few_hours, daily, or weekly")), required: %w[ account_id ], idempotent: true),
+        write_tool("step_delete", "Delete checklist step", "Delete a checklist step. Requires explicit confirmation.", card.merge(step_id: string_schema("Step id"), confirmed: confirmation), required: %w[ card_id step_id confirmed ], destructive: true),
+        write_tool("comment_delete", "Delete comment", "Delete your own comment. Requires explicit confirmation.", card.merge(comment_id: string_schema("Comment id"), confirmed: confirmation), required: %w[ card_id comment_id confirmed ], destructive: true),
+        write_tool("column_delete", "Delete workflow column", "Delete an empty workflow column. Requires explicit confirmation.", board.merge(column_id: string_schema("Column id"), confirmed: confirmation), required: %w[ account_id board_id column_id confirmed ], destructive: true),
+        write_tool("card_delete", "Delete card", "Permanently delete a card. Requires explicit confirmation.", card.merge(confirmed: confirmation), required: %w[ card_id confirmed ], destructive: true)
+      ]
     end
 
     def page_schema_for(key, item)

@@ -18,7 +18,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
 
   test "catalog keeps the file schema and write gates in sync" do
     tools = Mcp::Toolbox.tool_definitions
-    assert_equal 31, tools.pluck(:name).uniq.size
+    assert_equal 51, tools.pluck(:name).uniq.size
     assert_equal Mcp::Toolbox::WRITE_TOOLS.sort, tools.reject { it.dig(:annotations, :readOnlyHint) }.pluck(:name).sort
     upload = tools.find { it[:name] == "attachment_create" }
     assert_equal [ "file" ], upload.dig(:_meta, "openai/fileParams")
@@ -31,6 +31,48 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     Mcp::Toolbox::WRITE_TOOLS.each do |name|
       assert_equal true, rpc(name).dig("result", "isError"), name
     end
+  end
+
+  test "parity catalog scopes reactions, tags, notifications, preferences and confirmed lifecycle writes" do
+    tools = Mcp::Toolbox.tool_definitions
+    assert_includes tools.pluck(:name), "notification_mark_all_read"
+    assert_equal true, tools.find { it[:name] == "card_delete" }.dig(:annotations, :destructiveHint)
+    assert_equal true, tools.find { it[:name] == "board_publish" }.dig(:annotations, :destructiveHint)
+
+    reaction = call_tool("reaction_create", card_id: @card.id, content: "👍").fetch("reaction")
+    assert_equal "👍", call_tool("reaction_list", card_id: @card.id).fetch("reactions").first.fetch("content")
+    assert_error(-32602, "reaction_delete", card_id: @card.id, reaction_id: reaction.fetch("id"), confirmed: false)
+    call_tool("reaction_delete", card_id: @card.id, reaction_id: reaction.fetch("id"), confirmed: true)
+    assert_empty call_tool("reaction_list", card_id: @card.id).fetch("reactions")
+
+    tag = call_tool("tag_create", card_id: @card.id, title: "#mcp parity").fetch("tag")
+    renamed = call_tool("tag_update", tag_id: tag.fetch("id"), title: "mcp parity checked", confirmed: true).fetch("tag")
+    assert_equal "mcp parity checked", renamed.fetch("title")
+    assert_error(-32602, "tag_delete", tag_id: tag.fetch("id"), confirmed: true)
+
+    preferences = call_tool("user_preferences_update", timezone_name: "America/New_York", bundle_email_frequency: "weekly")
+    assert_equal "America/New_York", preferences.fetch("timezone_name")
+    assert_equal "weekly", preferences.fetch("bundle_email_frequency")
+
+    card_id = call_tool("card_create", board_id: @board.id, title: "Confirmed deletion fixture").dig("card", "id")
+    step_id = call_tool("step_create", card_id: card_id, content: "Delete only after confirmation").dig("step", "id")
+    assert_error(-32602, "step_delete", card_id: card_id, step_id: step_id, confirmed: false)
+    call_tool("step_delete", card_id: card_id, step_id: step_id, confirmed: true)
+    assert_empty call_tool("step_list", card_id: card_id).fetch("steps")
+    assert_error(-32602, "card_delete", card_id: card_id, confirmed: false)
+    call_tool("card_delete", card_id: card_id, confirmed: true)
+    assert_not Card.exists?(card_id)
+  end
+
+  test "board publication and access mutations require board administration and explicit confirmation" do
+    assert_error(-32602, "board_publish", board_id: @board.id, confirmed: false)
+    assert_equal true, call_tool("board_publish", board_id: @board.id, confirmed: true).fetch("published")
+    assert_equal false, call_tool("board_unpublish", board_id: @board.id, confirmed: true).fetch("published")
+
+    member = users(:kevin)
+    assert_error(-32602, "board_access_update", board_id: @board.id, user_id: member.id, access: "grant", confirmed: false)
+    call_tool("board_access_update", board_id: @board.id, user_id: member.id, access: "grant", confirmed: true)
+    assert @board.users.exists?(member.id)
   end
 
   test "upload and render a real native file on a card and a comment" do

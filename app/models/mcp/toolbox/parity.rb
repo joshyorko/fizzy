@@ -1,0 +1,241 @@
+module Mcp::Toolbox::Parity
+  def notification_list(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      notifications = user.notifications.includes(:creator, :card).order(updated_at: :desc)
+      notifications = notifications.unread if arguments.key?("unread") && boolean_argument(arguments, "unread")
+      rows, page, next_page = paginate_relation(notifications, arguments)
+      { notifications: rows.map { |notification| notification_hash(account, notification) }, page: page, next_page: next_page }
+    end
+  end
+
+  def notification_mark_read(arguments)
+    update_notification_read_state(arguments, read: true)
+  end
+
+  def notification_mark_unread(arguments)
+    update_notification_read_state(arguments, read: false)
+  end
+
+  def notification_mark_all_read(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      notifications = user.notifications.unread
+      updated = notifications.count
+      notifications.read_all
+      { updated: updated }
+    end
+  end
+
+  def reaction_list(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      reactable = reaction_target(card, arguments)
+      { reactions: reactable.reactions.includes(:reacter).ordered.map { |reaction| reaction_hash(reaction) } }
+    end
+  end
+
+  def reaction_create(arguments)
+    with_found_card(arguments) do |_account, user, card|
+      reactable = reaction_target(card, arguments)
+      reaction = Current.with(user: user) { reactable.reactions.create!(content: required_string_argument(arguments, "content")) }
+      { reaction: reaction_hash(reaction) }
+    end
+  end
+
+  def reaction_delete(arguments)
+    require_confirmation!(arguments)
+    with_found_card(arguments) do |_account, user, card|
+      reaction = reaction_target(card, arguments).reactions.find_by!(id: required_identifier_argument(arguments, "reaction_id"), reacter: user)
+      reaction.destroy!
+      { reaction: nil }
+    end
+  end
+
+  def tag_create(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      title = normalized_tag_title(required_string_argument(arguments, "title")) || raise(Error.new("title is required", code: -32602))
+      tag = card.account.tags.find_or_create_by!(title: title)
+      card.taggings.find_or_create_by!(tag: tag)
+      { tag: tag_hash(tag) }
+    end
+  end
+
+  def tag_update(arguments)
+    require_confirmation!(arguments)
+    with_account(required_account_identifier(arguments)) do |account, _user|
+      tag = account.tags.find(required_identifier_argument(arguments, "tag_id"))
+      title = normalized_tag_title(required_string_argument(arguments, "title")) || raise(Error.new("title is required", code: -32602))
+      tag.update!(title: title)
+      { tag: tag_hash(tag) }
+    end
+  end
+
+  def tag_delete(arguments)
+    require_confirmation!(arguments)
+    with_account(required_account_identifier(arguments)) do |account, _user|
+      tag = account.tags.unused.find(required_identifier_argument(arguments, "tag_id"))
+      tag.destroy!
+      { tag: nil }
+    end
+  end
+
+  def board_access_update(arguments)
+    require_confirmation!(arguments)
+    with_account(required_account_identifier(arguments)) do |account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      ensure_board_admin!(user, board)
+      member = account.users.active.find(required_identifier_argument(arguments, "user_id"))
+      action = required_string_argument(arguments, "access")
+      raise Error.new("access must be grant or revoke", code: -32602) unless action.in?(%w[ grant revoke ])
+
+      if action == "grant"
+        involvement = optional_string_argument(arguments, "involvement").presence || "access_only"
+        raise Error.new("involvement must be access_only or watching", code: -32602) unless involvement.in?(%w[ access_only watching ])
+        board.accesses.find_or_create_by!(user: member).update!(involvement: involvement)
+      else
+        raise Error.new("Cannot revoke individual access while all-account access is enabled", code: -32602) if board.all_access?
+        board.accesses.find_by(user: member)&.destroy!
+        board.clean_inaccessible_data_for(member)
+      end
+
+      access = board.accesses.find_by(user: member)
+      { board: board_hash(board), access: access && { user: user_summary_hash(member), involvement: access.involvement } }
+    end
+  end
+
+  def board_update(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      ensure_board_admin!(user, board)
+      attributes = {}
+      attributes[:name] = required_string_argument(arguments, "name") if arguments.key?("name")
+      if arguments.key?("auto_postpone_period_in_days")
+        attributes[:auto_postpone_period_in_days] = integer_argument(arguments["auto_postpone_period_in_days"], "auto_postpone_period_in_days")
+      end
+      if arguments.key?("all_access")
+        require_confirmation!(arguments)
+        attributes[:all_access] = boolean_argument(arguments, "all_access")
+      end
+      raise Error.new("No board settings supplied", code: -32602) if attributes.empty?
+      board.update!(attributes)
+      { board: board_hash(board), published: board.published? }
+    end
+  end
+
+  def board_publish(arguments)
+    require_confirmation!(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      ensure_board_admin!(user, board)
+      board.publish
+      { board: board_hash(board), published: board.published? }
+    end
+  end
+
+  def board_unpublish(arguments)
+    require_confirmation!(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      ensure_board_admin!(user, board)
+      board.unpublish
+      { board: board_hash(board), published: board.reload.published? }
+    end
+  end
+
+  def user_preferences_show(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      preferences_hash(user)
+    end
+  end
+
+  def user_preferences_update(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      attributes = {}
+      if arguments.key?("timezone_name")
+        timezone_name = required_string_argument(arguments, "timezone_name")
+        raise Error.new("timezone_name must be a valid IANA time zone", code: -32602) unless ActiveSupport::TimeZone[timezone_name]
+        attributes[:timezone_name] = timezone_name
+      end
+      if arguments.key?("bundle_email_frequency")
+        frequency = required_string_argument(arguments, "bundle_email_frequency")
+        raise Error.new("Invalid bundle_email_frequency", code: -32602) unless frequency.in?(User::Settings.bundle_email_frequencies.keys)
+        attributes[:bundle_email_frequency] = frequency
+      end
+      raise Error.new("No preferences supplied", code: -32602) if attributes.empty?
+      user.settings.update!(attributes)
+      preferences_hash(user)
+    end
+  end
+
+  def step_delete(arguments)
+    require_confirmation!(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      card.steps.find(required_identifier_argument(arguments, "step_id")).destroy!
+      { deleted: true }
+    end
+  end
+
+  def comment_delete(arguments)
+    require_confirmation!(arguments)
+    with_found_card(arguments) do |_account, user, card|
+      card.comments.where(creator: user).find(required_identifier_argument(arguments, "comment_id")).destroy!
+      { deleted: true }
+    end
+  end
+
+  def column_delete(arguments)
+    require_confirmation!(arguments)
+    with_account(required_account_identifier(arguments)) do |_account, user|
+      board = user.boards.find(required_identifier_argument(arguments, "board_id"))
+      ensure_board_admin!(user, board)
+      column = board.columns.find(required_identifier_argument(arguments, "column_id"))
+      raise Error.new("Move or remove the column's cards before deleting it", code: -32602) if column.cards.exists?
+      column.destroy!
+      { deleted: true }
+    end
+  end
+
+  def card_delete(arguments)
+    require_confirmation!(arguments)
+    with_found_card(arguments) do |_account, _user, card|
+      card.destroy!
+      { deleted: true }
+    end
+  end
+
+  private
+    def update_notification_read_state(arguments, read:)
+      with_account(required_account_identifier(arguments)) do |_account, user|
+        notification = user.notifications.find(required_identifier_argument(arguments, "notification_id"))
+        read ? notification.read : notification.unread
+        { updated: 1 }
+      end
+    end
+
+    def reaction_target(card, arguments)
+      if (comment_id = optional_identifier_argument(arguments, "comment_id")).present?
+        card.comments.find(comment_id)
+      else
+        card
+      end
+    end
+
+    def require_confirmation!(arguments)
+      raise Error.new("Explicit confirmation is required", code: -32602) unless arguments["confirmed"] == true
+    end
+
+    def ensure_board_admin!(user, board)
+      raise Forbidden, "Board administration permission required" unless user.can_administer_board?(board)
+    end
+
+    def notification_hash(account, notification)
+      { id: notification.id, read: notification.read?, created_at: notification.created_at.utc.iso8601,
+        card: card_hash(account, notification.card), creator: user_summary_hash(notification.creator) }
+    end
+
+    def reaction_hash(reaction)
+      { id: reaction.id, content: reaction.content, reacter: user_summary_hash(reaction.reacter), created_at: reaction.created_at.utc.iso8601 }
+    end
+
+    def preferences_hash(user)
+      { timezone_name: user.settings.timezone_name.presence || "UTC", bundle_email_frequency: user.settings.bundle_email_frequency }
+    end
+end

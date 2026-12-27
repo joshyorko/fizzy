@@ -30,6 +30,31 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "fullscreen attachment editor preserves existing Action Text embeds and uploads a new file" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "moon.jpg", content_type: "image/jpeg")
+      @card.update!(description: %(<p>Keep this attachment</p><action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
+    end
+
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Fullscreen"
+      editor = find("textarea[aria-label='Edit card description HTML']")
+      assert_includes editor.value, "action-text-attachment"
+      editor.fill_in(with: "<p>Keep this attachment and edit text</p>#{@card.description.to_s[/<action-text-attachment.*?<\/action-text-attachment>/m]}")
+      click_button "Save description"
+      assert_text "Description saved"
+      attach_file "Attach a file to the description", file_fixture("moon.jpg").path
+      assert_text "Attachment uploaded and added to the draft."
+      click_button "Save description"
+      assert_text "Description saved"
+    end
+
+    assert_equal 2, @card.reload.description.embeds.blobs.count
+    assert_includes @card.description.to_plain_text, "Keep this attachment and edit text"
+  end
+
   test "ChatGPT globals can supply the initial card without a tool result notification" do
     boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
     within_frame("mcp-app-frame") do
@@ -89,6 +114,18 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       # Request fullscreen via supported host capability
       click_button "Fullscreen"
       assert_button "Exit fullscreen"
+      assert_selector ".fizzy-kanban"
+      assert_selector ".fizzy-lane", minimum: 1
+
+      within all(".fizzy-lane").first do
+        fill_in "New card title", with: "Widget inline card"
+        click_button "Add card"
+      end
+      assert_text "Created #"
+      find("textarea[aria-label='Edit card description HTML']").fill_in(with: "<p>Created from the fullscreen widget</p>")
+      click_button "Save description"
+      assert_text "Description saved"
+      assert_text "Created from the fullscreen widget"
     end
 
     assert @step.reload.completed?

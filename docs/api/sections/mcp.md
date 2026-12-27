@@ -39,13 +39,13 @@ Legacy clients retain `initialize`, `notifications/initialized`, and `ping`. Hea
 
 - **In-app Rails vs Ruby SDK**: Fizzy implements `/mcp` directly in Rails (`McpController`, `Mcp::Server`, `Mcp::Toolbox`, `Mcp::Resources`, `Mcp::Apps`) with no extra runtime service or SDK dependency. As of 2026-12-09, the official `mcp` Ruby SDK is at `v1.13.1` (`1.x` line; no `2.0` release yet, Tier 1 compliant with spec revision `2026-07-28`). Keeping the minimal in-app Rails implementation avoids an adapter layer for dual-era (`2026-07-28` + `2025-11-25`/`2025-06-18`) negotiation, OpenAI schema compatibility rules, and direct Active Record / `Current.with` / OAuth bearer challenge integration.
 - **Comparison to official hosted Fizzy MCP (`fizzy.do/ai/tools`)**: The official hosted server (`https://mcp.fizzy.do/mcp`, `fizzy-mcp-server v0.2.13`) lists [80 tools](https://www.fizzy.do/ai/tools) including 28 reads over an account-bound OAuth session, filters `tools/list` by read/write scope, and uses `2026-07-28` MRTR confirmations (`input_required`) for 11 irreversible/public-exposure writes (9 deletes plus `publish_board` and `unpublish_board`). Its private Go source is not assumed accessible; public behavior is confirmed from `https://www.fizzy.do/ai/tools`, `basecamp/fizzy`, `basecamp/mcp`, and `basecamp/fizzy-cli`.
-- **MRTR (`input_required` / SEP-2322) deferral**: Self-hosted `/mcp` currently exposes only read tools and reversible write tools — no permanent deletes or public board publishing. Rather than adding destructive delete/publish tools solely to demonstrate MRTR or breaking reversible writes for existing clients, MRTR is intentionally deferred. If a sensitive irreversible operation is added later, it must bind short-lived AEAD/signed `requestState` to token, account, operation, and canonical arguments, reauthorize on retry, handle decline/cancel and replay/tampering, and fail closed for legacy clients that do not support MRTR.
+- **Sensitive writes**: Destructive and public-visibility operations require an explicit `confirmed: true` argument and declare `destructiveHint`. This is not the hosted SEP-2322 `input_required` requestState flow; clients that require MRTR do not get an interactive two-turn confirmation from this Rails server.
 
 ## Tools and scopes
 
 Read tools require the `read` scope. Mutating tools require `read write` (or a `Read + Write` personal access token) and are omitted from `tools/list` for read-only tokens. Set `FIZZY_MCP_READ_ONLY=true` to disable all write tools server-wide regardless of token scope, or `FIZZY_MCP_DISABLED_TOOLS` to disable specific tools. See [`docs/mcp/upstream_comparison.md`](../../mcp/upstream_comparison.md) for the verified comparison against 37signals' hosted MCP server, upstream CLI MCP, and local packaging.
 
-### Read tools (16)
+### Read tools (19)
 
 - `search`, `fetch` (OpenAI Company Knowledge / connector compatible schemas preserved)
 - `identity_show`, `account_list`
@@ -57,8 +57,9 @@ Read tools require the `read` scope. Mutating tools require `read write` (or a `
 - `comment_list` (paginated)
 - `activity_list` (newest first, optional `board_id` and event `creator_id`)
 - `pin_list` (your accessible pinned cards), `step_list` (ordered checklist for `card_id`)
+- `notification_list` (your account's notifications, optionally unread-only), `reaction_list` (card or comment), `user_preferences_show`
 
-### Mutating tools (15)
+### Mutating tools (32)
 
 - `board_create` (requires a name, private unless `all_access: true`), `column_create` (board, name and optional color), `column_update`
 - `card_create`, `card_update`, `move_card`
@@ -68,8 +69,17 @@ Read tools require the `read` scope. Mutating tools require `read write` (or a `
 - `attachment_create` (upload for a specific board)
 - `card_move_to_board` (destination `board_id` in the same account)
 - `card_watch` and `card_pin` (set your own `watching` or `pinned` boolean explicitly)
+- `notification_mark_read`, `notification_mark_unread`, `notification_mark_all_read`
+- `reaction_create`; `reaction_delete` removes only your own reaction
+- `tag_create` (applies to an accessible card), `tag_update`, and `tag_delete` (unused tags only)
+- `board_access_update` (board administrators only; individual grants cannot override an all-access board)
+- `board_update`, `board_publish`, and `board_unpublish` (board administrators only)
+- `user_preferences_update` (IANA time zone and notification email frequency)
+- `step_delete`, `comment_delete` (your own comment), `column_delete` (empty columns only), and `card_delete`
 
-All tools declare `outputSchema` (with nullable `["object", "null"]` for `card.column` and `["integer", "null"]` for `next_page`) and complete `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Argument types are strictly validated and malformed types return JSON-RPC `-32602`.
+Delete, publication, tag rename/delete, and access changes require `confirmed: true` in the same tool call and carry `destructiveHint: true`. This is the self-hosted confirmation contract; the hosted server's SEP-2322 `input_required` round trip is not implemented. Authorization and account scope are rechecked on every call. Board visibility changes are limited to users who can administer that board.
+
+All 51 tools declare `outputSchema` (with nullable `["object", "null"]` for optional values) and complete `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Argument types are strictly validated and malformed types return JSON-RPC `-32602`.
 
 ### Card history and activity
 
