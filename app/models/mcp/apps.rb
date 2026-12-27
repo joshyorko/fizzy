@@ -4,7 +4,9 @@ class Mcp::Apps
   BOARD_APP_URI = "ui://fizzy/board-app"
   UI_TOOLS = %w[ board_show card_list card_show ].freeze
 
+  LAUNCH_URI = "ui://fizzy/workspace"
   UI_RESOURCE_META = {
+    "openai/ui" => { availableDisplayModes: %w[ inline fullscreen ], preferredDisplayMode: "inline" },
     ui: {
       csp: {
         connectDomains: [],
@@ -37,8 +39,21 @@ class Mcp::Apps
       mime_types.is_a?(Array) && mime_types.include?(MIME_TYPE)
     end
 
+    def origin
+      uri = URI.parse(ENV.fetch("BASE_URL", ""))
+      if uri.is_a?(URI::HTTPS) && uri.host && !uri.userinfo && !uri.query && !uri.fragment && [ "", "/" ].include?(uri.path)
+        uri.origin
+      end
+    rescue URI::InvalidURIError
+      nil
+    end
+
     def server_extension_capability
-      { EXTENSION_ID => { mimeTypes: [ MIME_TYPE ] } }
+      {
+        EXTENSION_ID => { mimeTypes: [ MIME_TYPE ] },
+        "openai/mentions" => { searchTool: "fizzy_mentions", searchHint: "boards and cards" },
+        "openai/settings" => { readTool: "fizzy_preferences", updateTool: "fizzy_preferences_update" }
+      }
     end
 
     def tool_meta(tool_name)
@@ -48,26 +63,26 @@ class Mcp::Apps
     end
 
     def resource_definitions
-      [
+      [ BOARD_APP_URI, LAUNCH_URI ].map do |uri|
         {
-          uri: BOARD_APP_URI,
+          uri: uri,
           name: "Fizzy Board & Card View",
           description: "Interactive Fizzy board and card viewer with safe column movement and checklist step completion",
           mimeType: MIME_TYPE,
           _meta: UI_RESOURCE_META
         }
-      ]
+      end
     end
 
     def read(uri)
-      if uri == BOARD_APP_URI
+      if [ BOARD_APP_URI, LAUNCH_URI ].include?(uri)
         {
           contents: [
             {
               uri: BOARD_APP_URI,
               mimeType: MIME_TYPE,
               text: board_app_html,
-              _meta: UI_RESOURCE_META
+              _meta: uri == LAUNCH_URI ? UI_RESOURCE_META.deep_merge("openai/ui" => { preferredDisplayMode: "fullscreen" }) : UI_RESOURCE_META
             }
           ]
         }
@@ -87,7 +102,7 @@ class Mcp::Apps
     private
       def build_board_app_html
         css = read_asset("board_app.css").gsub("</style", "<\\/style")
-        js = read_asset("board_app.js").gsub("</script", "<\\/script")
+        js = [ "integration.js", "board_app.js" ].map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
 
         <<~HTML
           <!DOCTYPE html>

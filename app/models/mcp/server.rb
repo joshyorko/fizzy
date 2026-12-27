@@ -163,7 +163,7 @@ class Mcp::Server
       if Mcp::Toolbox.write_tool_name?(name)
         raise Mcp::Toolbox::Forbidden unless @access_token.write?
         raise Mcp::Toolbox::Error.new("Writes are disabled", code: -32602) if Mcp::Toolbox.read_only_mode?
-        raise Mcp::Toolbox::Error.new("Unknown or disabled tool", code: -32602) unless Mcp::Toolbox.tool_definition(name)
+        raise Mcp::Toolbox::Error.new("Unknown or disabled tool", code: -32602) unless Mcp::Toolbox.tool_definition(name, include_ui: ui_extension_enabled?(message))
       end
 
       if params.key?("requestState")
@@ -173,7 +173,7 @@ class Mcp::Server
 
         begin
           confirmation = Mcp::Confirmation.consume!(params["requestState"], access_token: @access_token,
-            account_id: confirmation_account_id(arguments), name: name, arguments: arguments,
+            account_id: confirmation_account_id(arguments), name: name, arguments: confirmation_subject(arguments, message),
             input_responses: params["inputResponses"])
         rescue Mcp::Confirmation::Invalid
           raise Mcp::Toolbox::Error.new("Confirmation is invalid, expired, or already used", code: -32602)
@@ -197,7 +197,7 @@ class Mcp::Server
         access_token: @access_token,
         account_id: confirmation_account_id(arguments),
         name: name,
-        arguments: arguments
+        arguments: confirmation_subject(arguments, message)
       )
       {
         resultType: "input_required",
@@ -207,11 +207,7 @@ class Mcp::Server
             params: {
               mode: "form",
               message: confirmation_prompt(definition, name, arguments),
-              requestedSchema: {
-                type: "object",
-                properties: { confirmed: { type: "boolean", title: "Confirm this action" } },
-                required: [ "confirmed" ]
-              }
+              **confirmation_schema(message)
             }
           }
         },
@@ -223,6 +219,34 @@ class Mcp::Server
       capabilities = message.dig("params", "_meta", "io.modelcontextprotocol/clientCapabilities")
       capabilities.is_a?(Hash) && capabilities["elicitation"].is_a?(Hash) &&
         capabilities.dig("elicitation", "form").is_a?(Hash)
+    end
+
+    def confirmation_subject(arguments, message)
+      { arguments: arguments, form: openai_form?(message) ? "openai" : "standard" }
+    end
+
+    def openai_form?(message)
+      capabilities = message.dig("params", "_meta", "io.modelcontextprotocol/clientCapabilities")
+      extensions = capabilities["extensions"]
+      form = extensions["openai/elicitation"] if extensions.is_a?(Hash)
+      form.is_a?(Hash) && form["form"].is_a?(Hash)
+    end
+
+    def confirmation_schema(message)
+      schema = {
+        type: "object",
+        properties: { confirmed: { type: "boolean", title: "Confirm this action" } },
+        required: [ "confirmed" ]
+      }
+
+      if openai_form?(message)
+        {
+          requestedSchema: { type: "object", properties: {} },
+          _meta: { "openai/elicitation" => { requestedSchema: schema } }
+        }
+      else
+        { requestedSchema: schema }
+      end
     end
 
     def confirmation_prompt(definition, name, arguments)

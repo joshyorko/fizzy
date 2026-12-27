@@ -51,6 +51,8 @@
     banner: null
   };
 
+  const integration = createFizzyIntegration({ state, root, el, render, sendRequest, callTool, applyToolResult, clearAccountData, setAccountId, openCard });
+
   function postToHost(message) {
     if (!window.parent || window.parent === window) return;
     const targetOrigin = trustedOrigin && trustedOrigin !== "null" ? trustedOrigin : "*";
@@ -75,6 +77,7 @@
 
   function applyHostContext(context) {
     if (!context || typeof context !== "object") return;
+    integration.context(context);
 
     if (context.theme === "dark" || context.theme === "light") {
       document.documentElement.dataset.theme = context.theme;
@@ -237,6 +240,7 @@
   }
 
   function clearAccountData() {
+    integration.reset();
     state.contextVersion += 1;
     state.draggedCardId = null;
     state.uploadPreview = null;
@@ -584,6 +588,7 @@
         });
         item.addEventListener("click", () => openCard(card));
         lane.appendChild(item);
+        integration.select(lane, card);
       });
       const fallback = el("select", "fizzy-select");
       fallback.setAttribute("aria-label", `Move a card into ${label}`);
@@ -679,6 +684,7 @@
     const payload = parseToolPayload(toolResult);
     if (!payload) return;
 
+    if (Array.isArray(payload.accounts) && payload.values) return integration.launch(payload);
     if (payload.metadata && payload.metadata.account_id) setAccountId(payload.metadata.account_id);
 
     if (payload.card) {
@@ -787,6 +793,7 @@
       backBtn.type = "button";
       backBtn.addEventListener("click", () => {
         state.view = "board";
+        state.selectedCard = null;
         render();
       });
       actions.appendChild(backBtn);
@@ -806,6 +813,7 @@
       actions.appendChild(fsBtn);
     }
 
+    integration.header(actions);
     header.appendChild(actions);
     return header;
   }
@@ -857,6 +865,7 @@
       item.appendChild(meta);
       item.addEventListener("click", () => openCard(card));
       list.appendChild(item);
+      integration.select(list, card);
     });
   }
 
@@ -953,6 +962,7 @@
       header.appendChild(secondaryMeta);
     }
     detail.appendChild(header);
+    integration.actions(detail, card);
 
     // Description (strictly sanitized)
     if (card.description_html || card.description || state.canWrite) {
@@ -968,6 +978,7 @@
         image.style.cssText = "display:block;max-width:100%;height:auto;margin:8px auto;border-radius:8px";
         image.src = preview.src;
         rich.appendChild(image);
+        integration.image(rich, preview);
       }
       descSection.appendChild(rich);
       if (state.canWrite) {
@@ -988,6 +999,7 @@
         save.type = "button";
         save.disabled = state.busy;
         save.addEventListener("click", () => handleSaveDescription(card, editor.value));
+        integration.library(descSection, card, editor);
         descSection.append(editor, fileInput, preview, el("small", null, "If file selection is blocked, attach the file in chat."), save);
       }
       detail.appendChild(descSection);
@@ -1109,12 +1121,14 @@
     root.textContent = "";
 
     root.appendChild(renderHeader());
+    integration.renderWorkspace();
 
     if (state.banner) {
       const bannerClass = state.banner.kind === "error" ? "fizzy-banner fizzy-banner--error" : "fizzy-banner fizzy-banner--ok";
       root.appendChild(el("div", bannerClass, state.banner.text));
     }
 
+    if (state.view === "picker") return scheduleResizeNotification();
     if (state.view === "loading") {
       root.appendChild(el("div", "fizzy-empty", "Waiting for Fizzy tool data…"));
       scheduleResizeNotification();
@@ -1190,6 +1204,10 @@
     if (!state.initialized) return;
 
     switch (msg.method) {
+      case "openai/notifications/navigate":
+      case "openai/notifications/deepLink":
+        integration.navigate(msg.params?.url);
+        break;
       case "ui/notifications/tool-input": {
         const args = msg.params && msg.params.arguments;
         if (args && typeof args === "object") {
@@ -1254,6 +1272,7 @@
         }
       });
       state.initialized = true;
+      integration.capabilities(initResult?.hostCapabilities || {});
       if (initResult && initResult.hostContext) {
         applyHostContext(initResult.hostContext);
       }

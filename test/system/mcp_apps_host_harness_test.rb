@@ -228,6 +228,113 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "Android sized launch, model context removal and reviewable drafts use the negotiated bridge" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script(<<~JS)
+      window.__appFrame.style.width = "360px";
+      window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
+        params: { platform: "mobile", theme: "dark", safeAreaInsets: { top: 20 } } }, "*");
+      window.__callMcp("tools/call", { name: "fizzy_launch", arguments: {} }).then(rpc =>
+        window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: rpc.result }, "*"));
+    JS
+    within_frame("mcp-app-frame") do
+      select @board.account.name, from: "Account"
+      select @board.name, from: "Board"
+      assert_text @card.title
+      click_button "Attach ##{@card.number}", exact: true
+      assert_button "Clear selection (1)"
+      find(".fizzy-card-item[data-card-id='#{@card.id}']").click
+      click_button "Break into steps"
+      assert_selector "textarea[aria-label='Review draft']"
+      click_button "Draft in new chat"
+      assert_no_selector "textarea[aria-label='Review draft']"
+    end
+    context, draft = page.evaluate_script("window.__actions")
+    assert_includes context.dig("params", "content", 0, "text"), "fizzy://accounts/#{@board.account_id}/cards/#{@card.id}"
+    assert_includes context.dig("params", "content", 0, "text"), @card.id
+    refute_match(/description_html|signed_id|data:image/, context.to_json)
+    assert_equal({ "target" => "new", "send" => false }, draft.dig("params", "_meta", "openai/message"))
+    page.execute_script(<<~JS)
+      window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed",
+        params: { "openai/modelContext": null } }, "*");
+    JS
+    within_frame("mcp-app-frame") { assert_no_button "Clear selection (1)" }
+  end
+
+  test "Library attachment is explicit, modal rejection falls back and state omits private data" do
+    url = "https://files.oaiusercontent.com/synthetic?sig=secret-canary"
+    Mcp::FileDownload.any_instance.stubs(:read).returns(file_fixture("moon.jpg").binread)
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    within_frame("mcp-app-frame") do
+      page.execute_script(<<~JS, url)
+        const url = arguments[0];
+        window.openai = {
+          selectFiles: async () => [{ fileId: "file-canary", fileName: "library.jpg", mimeType: "image/jpeg" }],
+          getFileDownloadUrl: async () => ({ downloadUrl: url }),
+          setWidgetState: state => { window.savedState = state; },
+          requestModal: async () => { throw new Error("Unsupported"); }
+        };
+      JS
+    end
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Open card editor"
+      assert_selector "textarea.fizzy-editor:focus"
+      click_button "Choose from Library"
+      assert_button "Attach library.jpg"
+      assert_empty @card.reload.description.embeds
+      click_button "Attach library.jpg"
+      assert_text "Attachment ready"
+      click_button "Save description"
+      assert_text "Description saved"
+      assert_equal [ "library.jpg" ], @card.reload.description.embeds.blobs.map { it.filename.to_s }
+      saved = page.evaluate_script("window.savedState")
+      assert_equal @card.id, saved.dig("fizzy", "cardId")
+      refute_match(/file-canary|secret-canary|data:image|signed_id|sgid/, saved.to_json)
+    end
+  end
+
+  test "remount refreshes the selected card and drops inaccessible board content" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    within_frame("mcp-app-frame") do
+      page.execute_script(<<~JS, @board.account_id, @board.id, @card.id)
+        const [accountId, boardId, cardId] = arguments;
+        window.openai = { widgetState: { fizzy: { accountId, boardId, cardId, query: "saved" } } };
+      JS
+    end
+    launch = <<~JS
+      window.__callMcp("tools/call", { name: "fizzy_launch", arguments: {} }).then(rpc =>
+        window.__appFrame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: rpc.result }, "*"));
+    JS
+    page.execute_script(launch)
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-detail__title", text: @card.title
+      click_button "Back to cards"
+      assert_selector "input[name='filter']" do |input|
+        input.value == "saved"
+      end
+    end
+    accesses(:writebook_david).destroy!
+    page.execute_script(launch)
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-picker"
+      assert_selector ".fizzy-banner--error"
+      assert_no_text @card.title
+    end
+  end
+
+  test "unsupported host only offers copyable text" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Summarize"
+      assert_button "Copy draft"
+      assert_no_button "Draft in this chat"
+      assert_no_button "Choose from Library"
+    end
+    assert_empty page.evaluate_script("window.__actions")
+  end
+
   private
     def boot_host_harness(token:, available_display_modes:)
       rails_server = Capybara.current_session.server
@@ -337,6 +444,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
           <script>
             const availableDisplayModes = #{available_display_modes.to_json};
             window.__hostLog = [];
+            window.__actions = [];
             window.__hostDisplayMode = "inline";
             const iframe = document.getElementById("mcp-app-frame");
             window.__appFrame = iframe;
@@ -364,7 +472,10 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                   result: {
                     protocolVersion: "2026-01-26",
                     hostInfo: { name: "fizzy-test-host", version: "1.0.0" },
-                    hostCapabilities: {},
+                    hostCapabilities: availableDisplayModes.includes("fullscreen") ? {
+                      updateModelContext: { text: {}, image: {} }, message: { text: {} },
+                      experimental: { "openai/message": {}, "openai/modelContext": {} }
+                    } : {},
                     hostContext: {
                       theme: "light",
                       displayMode: window.__hostDisplayMode,
@@ -387,6 +498,9 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                   id: msg.id,
                   result: { mode: window.__hostDisplayMode }
                 }, "*");
+              } else if (["ui/message", "ui/update-model-context"].includes(msg.method)) {
+                window.__actions.push(msg);
+                iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, result: {} }, "*");
               } else if (msg.method === "tools/call") {
                 window.__hostLog.push("tools/call:" + msg.params.name);
                 if (window.__failToolName === msg.params.name) {

@@ -15,6 +15,7 @@ class Mcp::Toolbox
   end
 
   include Attachments
+  include AppTools
   include Workflows
   include Parity
   extend WorkflowCatalog
@@ -27,6 +28,7 @@ class Mcp::Toolbox
     user_preferences_update step_delete comment_delete column_delete card_delete
     board_delete column_reorder card_publish card_reopen card_read_state card_tag_remove card_image_assign card_image_remove
     board_involvement user_profile_update user_avatar_remove
+    fizzy_preferences_update
   ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
   CARD_INDEX_VALUES = %w[ all maybe closed not_now stalled postponing_soon golden ].freeze
@@ -223,7 +225,40 @@ class Mcp::Toolbox
             card_id: string_schema("Card id or card number"),
             body: rich_text_schema("Comment body")
           }, required: [ "card_id", "body" ], include_ui: include_ui)
-        ] + workflow_definitions
+        ] + workflow_definitions + (include_ui ? app_tool_definitions : [])
+      end
+
+      def app_tool_definitions
+        tools = [
+          read_tool("fizzy_launch", "Fizzy", "Choose an account and board.", {}),
+          read_tool("fizzy_mentions", "Find boards and cards", "Search accessible names and titles.", {
+            query: string_schema("Search text, which may be empty")
+          }, required: [ "query" ]),
+          read_tool("fizzy_preferences", "Fizzy settings", "Read your current settings and available choices.", {}),
+          write_tool("fizzy_preferences_update", "Save Fizzy settings", "Change your own workspace defaults.", {
+            set: object_schema(preference_fields, required: []).merge(minProperties: 1, additionalProperties: false)
+          }, required: [ "set" ], destructive: true, idempotent: true)
+        ]
+        if Mcp::Apps.origin
+          tools << read_tool("fizzy_open", "Open in Fizzy", "Open an authorized Fizzy link.", { url: string_schema("HTTPS URL") }, required: [ "url" ])
+        end
+        tools.each do |tool|
+          tool[:_meta][:ui] = { visibility: [ "app" ] }
+          next unless tool[:name].in?(%w[ fizzy_launch fizzy_open ])
+
+          entries = if tool[:name] == "fizzy_launch"
+            [ { type: "global" }, { type: "thread" } ]
+          else
+            [ { type: "deepLink", patterns: %w[ boards cards ].map { |kind| "#{Mcp::Apps.origin}/*/#{kind}/*" } } ]
+          end
+          tool[:_meta][:ui][:resourceUri] = Mcp::Apps::LAUNCH_URI
+          tool[:_meta]["openai/ui"] = { entrypoints: entries }
+          tool[:icons] = [ { src: "#{Mcp::Apps.origin}/app-icon-192.png", mimeType: "image/png" } ] if Mcp::Apps.origin
+        end
+      end
+
+      def preference_fields
+        { account_id: string_schema("Default account"), board_id: string_schema("Default board"), compact: boolean_schema("Compact cards") }
       end
 
       def read_only_mode?
@@ -455,6 +490,19 @@ class Mcp::Toolbox
           object_schema(user: account_user_schema)
         when "account_settings_show"
           object_schema(account: account_schema, auto_postpone_period_in_days: { type: "integer" }, created_at: timestamp_schema("Account creation time"))
+        when "fizzy_launch", "fizzy_open"
+          fields = {
+            accounts: array_of_schema(object_schema(id: string_schema("ID"), external_account_id: string_schema("Number"), name: string_schema("Account"))),
+            values: object_schema(preference_fields), origin: nullable_schema(string_schema("Configured HTTPS origin"))
+          }
+          fields[:path] = string_schema("Authorized path") if name == "fizzy_open"
+          object_schema(fields)
+        when "fizzy_mentions"
+          object_schema(items: array_of_schema(object_schema(type: string_schema("resource_link"), name: string_schema("Title"), uri: string_schema("Scoped URI"))))
+        when "fizzy_preferences"
+          object_schema(schema: { type: "object" }, values: object_schema(preference_fields), layout: array_of_schema({ type: "object" }))
+        when "fizzy_preferences_update"
+          object_schema(values: object_schema(preference_fields))
         else
           raise ArgumentError, "Missing output schema for #{name}"
         end
@@ -642,7 +690,7 @@ class Mcp::Toolbox
   end
 
   def call(name, arguments, include_ui: false)
-    raise Error.new("Unknown tool", code: -32602) unless name.is_a?(String) && tool_name?(name)
+    raise Error.new("Unknown tool", code: -32602) unless name.is_a?(String) && tool_name?(name, include_ui: include_ui)
     raise Forbidden if write_tool?(name) && !@access_token.write?
     raise Error.new("Invalid arguments", code: -32602) unless arguments.is_a?(Hash)
 
@@ -977,8 +1025,8 @@ class Mcp::Toolbox
       }
     end
 
-    def tool_name?(name)
-      self.class.tool_definitions(include_write: true).any? { |tool| tool[:name] == name }
+    def tool_name?(name, include_ui: false)
+      self.class.tool_definitions(include_write: true, include_ui: include_ui).any? { |tool| tool[:name] == name }
     end
 
     def write_tool?(name)
