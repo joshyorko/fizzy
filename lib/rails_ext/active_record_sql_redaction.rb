@@ -26,7 +26,7 @@
 # test/lib/rails_ext/active_record_sql_redaction_test.rb until its table is listed here or the column is
 # declared not secret there. A credential in a column named otherwise has to be listed by hand.
 module ActiveRecordSqlRedaction
-  TABLES = %w[ account_join_codes filters identity_access_tokens identity_transfers magic_links mcp_confirmations oauth_retired_refresh_tokens search_records webhooks ].freeze
+  TABLES = %w[ account_join_codes filters identity_access_tokens identity_transfers magic_links mcp_confirmations mcp_event_subscriptions oauth_retired_refresh_tokens search_records webhooks ].freeze
 
   # A table's shards and companion index: search_records_3, search_records_fts.
   SUFFIX = /(?:_(?:\d+|fts))?/

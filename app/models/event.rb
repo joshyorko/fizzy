@@ -41,6 +41,7 @@ class Event < ApplicationRecord
 
   after_create -> { eventable.event_was_created(self) }
   after_create_commit :dispatch_webhooks
+  after_create_commit :dispatch_mcp_events
 
   delegate :card, to: :eventable
 
@@ -59,5 +60,9 @@ class Event < ApplicationRecord
   private
     def dispatch_webhooks
       Event::WebhookDispatchJob.perform_later(self)
+    end
+
+    def dispatch_mcp_events
+      Mcp::EventDeliveryJob.perform_later(self) if Mcp::Events.enabled?
     end
 end

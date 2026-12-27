@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.2].define(version: 2026_12_27_130000) do
+ActiveRecord::Schema[8.2].define(version: 2026_12_27_140000) do
   create_table "accesses", id: :uuid, force: :cascade do |t|
     t.datetime "accessed_at"
     t.uuid "account_id", null: false
@@ -409,6 +409,29 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_27_130000) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.index ["expires_at"], name: "index_mcp_confirmations_on_expires_at"
+  end
+
+  create_table "mcp_event_subscriptions", id: :uuid, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "identity_id", null: false
+    t.uuid "access_token_id", null: false
+    t.datetime "activated_at", null: false
+    t.uuid "board_id"
+    t.uuid "card_id"
+    t.uuid "user_id"
+    t.string "subscription_id", limit: 255, null: false
+    t.string "name", limit: 255, null: false
+    t.json "arguments", null: false
+    t.text "delivery_url_payload", limit: 65535, null: false
+    t.text "secrets_payload", limit: 65535, null: false
+    t.datetime "expires_at"
+    t.datetime "unsubscribed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id", "name", "expires_at"], name: "index_mcp_event_subscriptions_for_delivery"
+    t.index ["board_id"], name: "index_mcp_event_subscriptions_on_board_id"
+    t.index ["identity_id", "access_token_id"], name: "idx_on_identity_id_access_token_id_cd9eaf7410"
+    t.index ["subscription_id"], name: "index_mcp_event_subscriptions_on_subscription_id", unique: true
   end
 
   create_table "mentions", id: :uuid, force: :cascade do |t|

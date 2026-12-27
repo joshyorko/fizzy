@@ -74,6 +74,12 @@ class Mcp::Server
         params = message["params"] || {}
         arguments = params.key?("arguments") && !params["arguments"].nil? ? params["arguments"] : {}
         response(message["id"], call_tool(params, arguments, message))
+      when "events/list"
+        response(message["id"], Mcp::Events.list(access_token: @access_token, params: message["params"] || {}))
+      when "events/subscribe"
+        response(message["id"], Mcp::Events.subscribe(access_token: @access_token, params: message["params"] || {}))
+      when "events/unsubscribe"
+        response(message["id"], Mcp::Events.unsubscribe(access_token: @access_token, params: message["params"] || {}))
       when "resources/list"
         items = resources.list(include_ui: ui_extension_enabled?(message)).sort_by { |resource| resource[:uri] }
         response(message["id"], list_result({ resources: items }, ttl: 0))
@@ -89,7 +95,9 @@ class Mcp::Server
       response(message["id"], tool_error_result(exception.message, www_authenticate: @auth_challenge))
     rescue Mcp::Toolbox::Error => exception
       code = modern_protocol? && exception.is_a?(Mcp::Resources::Error) ? -32602 : exception.code
-      error(message["id"], code, exception.message)
+      error(message["id"], code, exception.message).tap do |payload|
+        payload[:error][:data] = exception.data if exception.respond_to?(:data) && exception.data
+      end
     rescue ActiveRecord::RecordNotFound
       error(message["id"], -32004, "Not found")
     rescue ActiveRecord::RecordInvalid => exception
@@ -121,11 +129,13 @@ class Mcp::Server
     end
 
     def server_capabilities
-      {
+      capabilities = {
         tools: { listChanged: false },
         resources: { listChanged: false },
         extensions: Mcp::Apps.server_extension_capability
       }
+      capabilities[:events] = {} if Mcp::Events.enabled?
+      capabilities
     end
 
     def server_info

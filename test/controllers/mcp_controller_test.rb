@@ -32,6 +32,30 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_equal oauth_mcp_protected_resource_url(script_name: nil), discovery["protected_resource"]
   end
 
+  test "mcp events are opt in and list only event definitions when enabled" do
+    @read_token = identities(:david).access_tokens.create!(description: "Reader with board access", permission: "read").raw_token
+    with_env "FIZZY_MCP_EVENTS", "false" do
+      untenanted do
+        post mcp_path, params: json_rpc("events/list").to_json, headers: json_headers(@read_token)
+      end
+      assert_equal(-32601, @response.parsed_body.dig("error", "code"))
+    end
+
+    with_env "FIZZY_MCP_EVENTS", "true" do
+      untenanted do
+        post mcp_path, params: json_rpc("initialize").to_json, headers: json_headers(@read_token)
+      end
+      assert @response.parsed_body.dig("result", "capabilities", "events")
+
+      untenanted do
+        post mcp_path, params: json_rpc("events/list").to_json, headers: json_headers(@read_token)
+      end
+      assert_response :success
+      assert_includes @response.parsed_body.dig("result", "events").pluck("name"), "comment.created"
+      assert @response.parsed_body.dig("result", "events").all? { |event| event.dig("delivery").include?("webhook") }
+    end
+  end
+
   test "invalid bearer token is rejected" do
     untenanted do
       post mcp_path, params: json_rpc("initialize").to_json, headers: json_headers("nonsense")
