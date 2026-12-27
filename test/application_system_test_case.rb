@@ -98,7 +98,6 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
     Capybara::Selenium::Driver.new(app, browser: :chrome, options: browser_options)
   end
 
-  if ENV["SYSTEM_TESTS_BROWSER"]
   if ENV["CAPYBARA_SERVER_PORT"]
     served_by host: "rails-app", port: ENV["CAPYBARA_SERVER_PORT"]
 
@@ -106,20 +105,10 @@ class ApplicationSystemTestCase < ActionDispatch::SystemTestCase
       browser: :remote,
       url: "http://#{ENV["SELENIUM_HOST"]}:4444"
     }
+  elsif ENV["SYSTEM_TESTS_BROWSER"]
+    driven_by :chrome, screen_size: [ 1200, 1000 ]
   else
-    driven_by :selenium, using: :headless_chrome, screen_size: [ 1400, 1400 ]
-  end
-  else
-  if ENV["CAPYBARA_SERVER_PORT"]
-    served_by host: "rails-app", port: ENV["CAPYBARA_SERVER_PORT"]
-
-    driven_by :selenium, using: :headless_chrome, screen_size: [ 1400, 1400 ], options: {
-      browser: :remote,
-      url: "http://#{ENV["SELENIUM_HOST"]}:4444"
-    }
-  else
-    driven_by :selenium, using: :headless_chrome, screen_size: [ 1400, 1400 ]
-  end
+    driven_by :chrome_headless, screen_size: [ 1200, 1000 ]
   end
 
   private
