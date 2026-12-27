@@ -436,6 +436,29 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     assert_empty page.evaluate_script("window.__actions")
   end
 
+  test "a title hold unwraps a read-only board and keeps the factory through display changes" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      assert_selector ".fz-result"
+      assert_no_selector "fizzy-factory[active]", visible: :all
+      find(".fz-title").execute_script(<<~JS)
+        this.dispatchEvent(new PointerEvent("pointerdown", { isPrimary: true, pointerId: 1, button: 0, bubbles: true }))
+      JS
+      assert_selector "fizzy-factory[active] button"
+      click_button "Open board"
+      assert_selector ".card-columns" do |columns|
+        columns.evaluate_script("getComputedStyle(this).backgroundImage.includes('data:image/svg+xml;base64,')")
+      end
+      assert_no_button "Add a card"
+
+      find("fizzy-factory button").click
+      assert_no_selector "fizzy-factory[active]", visible: :all
+      assert_selector ".fizzy-card-item"
+    end
+  end
+
   private
     def boot_host_harness(token:, available_display_modes:)
       rails_server = Capybara.current_session.server

@@ -115,8 +115,10 @@ class Mcp::Apps
 
     private
       def build_board_app_html
-        css = [ stylesheet(*FIZZY_STYLESHEETS), "@layer base {", stylesheet(*LEXXY_STYLESHEETS), "}", fizzy_icons, read_asset("board_app.css") ].join("\n").gsub("</style", "<\\/style")
-        js = SCRIPTS.map { |file| read_asset(file) }.join("\n;").gsub("</script", "<\\/script")
+        css = [ stylesheet(*FIZZY_STYLESHEETS), "@layer base {", stylesheet(*LEXXY_STYLESHEETS), "}", fizzy_icons, read_asset("board_app.css"), stylesheet("candy-factory") ].join("\n").gsub("</style", "<\\/style")
+        scripts = SCRIPTS.map { |file| read_asset(file) }
+        scripts << Rails.root.join("app/javascript/lib/candy_factory.js").read
+        js = scripts.join("\n;").gsub("</script", "<\\/script")
 
         <<~HTML
           <!DOCTYPE html>
@@ -143,9 +145,13 @@ class Mcp::Apps
       end
 
       def stylesheet(*names)
-        names.map { |name| app_asset("#{name}.css") }.join("\n")
+        # Propshaft returns bytes. Treat the joined stylesheet as text before mixing in UTF-8 assets.
+        names.map { |name| app_asset("#{name}.css") }.join("\n").force_encoding(Encoding::UTF_8)
           .gsub(%r{/\*.*?\*/}m, "").gsub(/^@import .*$/, "").gsub(/^\s+/, "")
-          .gsub(/url\("([\w-]+\.svg)\s*"\)/) { %(url("#{image_data(Regexp.last_match(1))}")) }
+          .gsub(/url\("([\w-]+\.svg)(#[\w-]+)?\s*"\)/) do
+            file, fragment = Regexp.last_match.captures
+            %(url("#{image_data(file)}#{fragment}"))
+          end
       end
 
       def fizzy_icons

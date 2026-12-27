@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="running" viewBox="0 -22 800 201" fill="none">
+  <style>
+    :target .wheel { animation: turning 24s linear infinite; }
+    :target .bubble { animation: bubble 6s infinite ease-out; }
+    :target .later { animation-delay: -3s; }
+    :target .flow { animation: rolling 6s linear infinite; }
+    @keyframes turning { to { transform: rotate(360deg); } }
+    @keyframes rolling { to { stroke-dashoffset: -80; } }
+    @keyframes bubble {
+      from { opacity: 0; transform: translate(0, 8px) scale(.45); }
+      30% { opacity: .85; }
+      to { opacity: 0; transform: translate(7px, -26px) scale(1.2); }
+    }
+  </style>
+  <defs>
+    <linearGradient id="chocolate" x2="0" y2="1">
+      <stop stop-color="#391523"/><stop offset=".25" stop-color="#a7522e"/>
+      <stop offset=".4" stop-color="#562123"/><stop offset="1" stop-color="#2e1020"/>
+    </linearGradient>
+    <radialGradient id="sugar" cx=".32" cy=".25" r=".75">
+      <stop stop-color="#fff9e8"/><stop offset=".26" stop-color="#fff" stop-opacity=".03"/>
+      <stop offset=".78" stop-color="#fff" stop-opacity=".03"/><stop offset="1" stop-color="#4a123c" stop-opacity=".81"/>
+    </radialGradient>
+    <g id="gum">
+      <circle r="10" fill="currentColor"/>
+      <circle r="10" fill="url(#sugar)" stroke="#54203d"/>
+      <path d="M-6-3q1-3 4-3" stroke="white" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    <g id="candies">
+      <use href="#gum" x="-19" y="-1" color="#df5070"/><use href="#gum" y="-9" color="#ed9b31"/>
+      <use href="#gum" x="18" y="-4" color="#a457dd"/><use href="#gum" x="-7" y="4" color="#40bda7"/>
+      <use href="#gum" x="9" y="7" color="#eb5881"/>
+    </g>
+    <g id="spoke">
+      <path d="M0 0V-35" stroke="#ffbf65" stroke-width="4"/>
+      <path fill="url(#brass)" stroke="#4d1a33" stroke-width="1.5" d="M-10-41H9l-2 12H-8Z"/>
+      <circle r="2.3" cy="-34" fill="#8a4536"/>
+    </g>
+    <g id="mill">
+      <circle r="35" fill="#4f1f35" stroke="#471d34" stroke-width="5"/>
+      <circle r="26" stroke="#c4784b" stroke-width="2"/>
+      <circle r="34" stroke="#ffe69a" stroke-width="5"/>
+      <use href="#spoke"/><use href="#spoke" transform="rotate(30)"/><use href="#spoke" transform="rotate(60)"/>
+      <use href="#spoke" transform="rotate(90)"/><use href="#spoke" transform="rotate(120)"/><use href="#spoke" transform="rotate(150)"/>
+      <use href="#spoke" transform="rotate(180)"/><use href="#spoke" transform="rotate(210)"/><use href="#spoke" transform="rotate(240)"/>
+      <use href="#spoke" transform="rotate(270)"/><use href="#spoke" transform="rotate(300)"/><use href="#spoke" transform="rotate(330)"/>
+      <circle r="12" fill="url(#brass)" stroke="#561d32" stroke-width="2"/>
+      <circle r="6" fill="#4b153e"/>
+    </g>
+    <g id="bubbles" fill="#fec776" stroke="#fff3be">
+      <g class="bubble"><circle cx="-4" r="4"/><circle cx="2" cy="-9" r="2"/></g>
+      <g class="bubble later"><circle cx="4" cy="1" r="3"/><circle cx="-2" cy="-5" r="1"/></g>
+    </g>
+    <g id="globe">
+      <path d="M-13-5h26v39h-26z" fill="url(#brass)" stroke="#541934" stroke-width="2"/>
+      <circle r="32" fill="#7d548e" stroke="#491c44" stroke-width="3"/>
+      <circle r="30" fill="#fec2e2" fill-opacity=".32" stroke="#ffdc93" stroke-width="2"/>
+      <use href="#candies" transform="translate(0 -6) scale(.97)"/>
+      <use href="#candies" transform="translate(0 11) scale(-.9 .93)"/>
+      <use href="#gum" y="21" color="#da6d27"/>
+      <path d="M-24 2q-1-18 18-24" stroke="#fff7de" stroke-linecap="round" stroke-width="4"/>
+      <rect x="-16" y="-38" width="32" height="9" rx="4" fill="url(#brass)" stroke="#51233c" stroke-width="2"/>
+      <circle cy="-41" r="5" fill="#ffca6c" stroke="#66324a"/>
+    </g>
+    <linearGradient id="brick" x2="0" y2="1">
+      <stop stop-color="#814771"/><stop offset=".56" stop-color="#532e57"/><stop offset="1" stop-color="#29192d"/>
+    </linearGradient>
+    <linearGradient id="brass" x2="0" y2="1">
+      <stop stop-color="#e49342"/><stop offset=".22" stop-color="#fff2aa"/><stop offset=".52" stop-color="#cf772d"/><stop offset=".8" stop-color="#823b1f"/><stop offset="1" stop-color="#f6b857"/>
+    </linearGradient>
+    <pattern id="windows" width="15" height="18" patternUnits="userSpaceOnUse">
+      <path fill="#ffc674" d="M4 15V8a3.5 3.5 0 0 1 7 0v7Z"/><path stroke="#8e4830" d="M7.5 5v11M4 10h7"/>
+    </pattern>
+    <pattern id="stripe" width="12" height="18" patternUnits="userSpaceOnUse" patternTransform="rotate(34)">
+      <path fill="#ce566d" d="M0 0h12v9H0Z"/><path fill="#ffdfa0" d="M0 9h12v9H0Z"/>
+    </pattern>
+    <g id="stack" stroke="#51223d" stroke-width="2">
+      <path fill="url(#stripe)" d="M4 6H20l6 106H-2Z"/>
+      <rect x="0" y="1" width="24" height="10" rx="3" fill="url(#brass)"/>
+      <path d="M3 17h18M1 62h23"/>
+    </g>
+    <g id="wing">
+      <path fill="url(#brick)" stroke="#311224" stroke-width="2" d="M0 100V50h17V23L54 2v21L91 2v21l37-21v98Z"/>
+      <path stroke="#d39446" stroke-width="3" d="M17 24L54 2v21L91 2v21l37-21"/>
+      <path fill="url(#windows)" d="M21 35h106v52H21Z"/>
+    </g>
+    <g id="vessel">
+      <rect x="1" y="13" width="62" height="84" rx="27" fill="url(#brick)" stroke="#542543" stroke-width="3"/>
+      <path fill="url(#brass)" d="M1 40h62v6H1zm0 27h62v7H1zM24 4h16v12H24z"/>
+      <path d="M12 35q2-12 13-13" stroke="#ffcc91" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="32" cy="56" r="8" stroke="#ffc274" stroke-width="3" fill="#622941"/>
+    </g>
+    <g id="sweet">
+      <path d="M0 4v46" stroke="#efb358" stroke-width="4"/>
+      <circle r="16" fill="#ffd586" stroke="#a85a4f" stroke-width="2"/>
+      <path stroke="#cb426b" stroke-width="5" d="M0 0q6-5 8 1c1 7-11 12-16 3q-6-15 13-17"/>
+    </g>
+    <path id="star" fill="#ffe19a" d="M0-9Q1-1 7 0 1 1 0 9-1 1-7 0-1-1 0-9"/>
+    <path id="pipe" d="M0 136h121q18 0 18-18V94q0-17 17-17h57M573 113h109q21 0 21-21V80q0-12 12-12t12 12v44q0 12 12 12h61"/>
+  </defs>
+  <use href="#bubbles" x="286" y="27"/><use href="#bubbles" x="500" y="13"/>
+  <use href="#bubbles" x="536" y="33"/><use href="#bubbles" x="236" y="51"/>
+  <g stroke="#ffe0a1" stroke-linecap="round" opacity=".32">
+    <path stroke-width="7" d="M286 35c-2-18 28-5 32-19S343 7 351 4M501 19q-5-12-29-10"/>
+    <path stroke-width="4" d="M536 42q-1-19 27-20t31-13M236 59q0-14-16-14t-24-10"/>
+  </g>
+  <use href="#star" x="83" y="82"/><use href="#star" x="162" y="29"/><use href="#star" x="337" y="45"/>
+  <use href="#star" x="588" y="39"/><use href="#star" x="659" y="58"/><use href="#star" x="762" y="87"/>
+  <use href="#stack" x="224" y="63"/><use href="#stack" x="274" y="40"/><use href="#stack" x="489" y="25"/><use href="#stack" x="524" y="46"/>
+  <use href="#pipe" stroke="#562537" stroke-width="15"/><use href="#pipe" stroke="#d58943" stroke-width="10"/>
+  <use href="#pipe" stroke="#ffdd82" stroke-width="3" transform="translate(0 -2)"/>
+  <use href="#pipe" class="flow" stroke="#fff8b6" stroke-width="3" stroke-dasharray="5 75" stroke-linecap="round"/>
+  <use href="#sweet" transform="translate(79 109) rotate(-20) scale(1.6)"/>
+  <use href="#sweet" transform="translate(666 96) rotate(14) scale(1.32)"/>
+  <use href="#globe" x="178" y="51"/><use href="#globe" x="635" y="62"/>
+  <use href="#vessel" x="145" y="63"/><use href="#vessel" x="603" y="75"/>
+  <use href="#wing" x="190" y="73"/><use href="#wing" x="453" y="67"/>
+  <use href="#vessel" x="299" y="55"/><use href="#vessel" x="436" y="55"/>
+  <path fill="url(#brick)" stroke="#371835" stroke-width="3" d="M349 152V68h102v84Z"/>
+  <path fill="url(#brass)" stroke="#4e2441" stroke-width="2" d="M337 70Q387 52 400 18q13 34 63 52Z"/>
+  <circle cx="400" cy="18" r="6" fill="#ffcc56"/>
+  <path d="M344 72h112M348 115h104" stroke="#ffc075" stroke-width="5"/>
+  <path fill="url(#windows)" d="M354 81h91v29h-91zM359 123h21v24h-21zm60 0h21v24h-21z"/>
+  <circle cx="400" cy="82" r="24" fill="#481a3e" stroke="url(#brass)" stroke-width="5"/>
+  <path d="M400 66l4 11 12 1-9 7 3 12-10-7-10 7 3-12-9-7 12-1Z" fill="#ffe181"/>
+  <path d="M385 152v-18a15 15 0 0 1 30 0v18" fill="url(#brass)"/>
+  <path d="M0 146q30-17 54-4 16-11 35-2 28-33 51-7 59-35 87 0 29-15 58-3 37-27 73 15l28 7H0Zm800 0q-38-16-68-6-15-20-42-7-29-17-54-5-53-31-81 5-43-24-75 3-30-9-65 16H800Z" fill="#361933"/>
+  <use href="#candies" x="11" y="143"/><use href="#candies" x="77" y="145"/>
+  <use href="#candies" x="217" y="145"/><use href="#candies" x="336" y="144"/>
+  <use href="#candies" x="461" y="145"/><use href="#candies" x="573" y="145"/>
+  <use href="#candies" x="672" y="144"/><use href="#candies" x="777" y="145"/>
+  <g transform="translate(268 127)"><g class="wheel"><use href="#mill"/></g></g>
+  <g transform="translate(525 135) scale(-.8 .8)"><g class="wheel"><use href="#mill"/></g></g>
+  <path fill="url(#chocolate)" stroke="#411926" stroke-width="2" d="M-5 150q17-7 57 0t80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0 80 0v32H-5Z"/>
+  <path class="flow" stroke="#ffc27e" stroke-linecap="round" stroke-width="2" stroke-dasharray="19 5 3 53"
+    d="M0 154q20-5 40 0t40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0"/>
+  <path class="flow" d="M0 169h800" stroke="#bb6039" stroke-dasharray="8 40 28 4" stroke-linecap="round" stroke-width="2"/>
+</svg>
