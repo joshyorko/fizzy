@@ -39,6 +39,27 @@ class McpConfirmationControllerTest < ActionDispatch::IntegrationTest
     assert_equal(-32602, replay.dig("error", "code"))
   end
 
+  test "OpenAI forms require both capabilities and cannot switch form protocols on retry" do
+    arguments = { account_id: @account.id, board_id: @board.id }
+    extensions = { "openai/elicitation" => { form: {} } }
+    request = { name: "board_publish", arguments: arguments }
+    missing = mcp_confirmation_post("tools/call", **request, client_capabilities: { extensions: extensions })
+    assert_equal(-32602, missing.dig("error", "code"))
+
+    capabilities = { elicitation: { form: {} }, extensions: extensions }
+    challenge = mcp_confirmation_post("tools/call", **request, client_capabilities: capabilities).fetch("result")
+    form = challenge.dig("inputRequests", "confirmation", "params")
+    assert_equal({ "type" => "object", "properties" => {} }, form["requestedSchema"])
+    assert_equal [ "confirmed" ], form.dig("_meta", "openai/elicitation", "requestedSchema", "required")
+    answer = { requestState: challenge.fetch("requestState"),
+      inputResponses: { confirmation: { action: "accept", content: { confirmed: true } } } }
+    rejected = mcp_confirmation_post("tools/call", **request, **answer)
+    assert_equal(-32602, rejected.dig("error", "code"))
+    assert_not @board.reload.published?
+    accepted = mcp_confirmation_post("tools/call", **request, **answer, client_capabilities: capabilities)
+    assert_equal true, accepted.dig("result", "structuredContent", "published")
+  end
+
   test "tampered state is rejected without dispatch" do
     arguments = { account_id: @account.external_account_id.to_s, board_id: @board.id }
     required = mcp_confirmation_request("board_publish", arguments)
