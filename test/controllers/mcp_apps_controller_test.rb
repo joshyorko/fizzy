@@ -141,7 +141,39 @@ class McpAppsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "fullscreen", content.dig("_meta", "openai/ui", "preferredDisplayMode")
     assert_includes content["text"], ".cards__expander"
     assert_includes content["text"], ".icon--golden-ticket"
-    assert_no_match(/@import|url\((?!"data:image\/svg\+xml;base64,)/, content["text"])
+    assert_no_match(/@import|url\((?!"data:image\/)/, content["text"])
+  end
+
+  test "card details reach only the widget, for the cards in the result" do
+    params = { name: "card_list", arguments: { account_id: @account_id, board_id: boards(:writebook).id } }
+    post_modern "tools/call", params: params, token: @write_token, ui: true
+    result = response.parsed_body.fetch("result")
+    details = result.dig("_meta", "fizzy/cards")
+    assert_equal result.dig("structuredContent", "cards").pluck("id").sort, details.keys.sort
+
+    logo = details.fetch(cards(:logo).id)
+    assert_equal({ "id" => cards(:logo).creator.id, "name" => cards(:logo).creator.name }, logo["creator"])
+    assert_equal cards(:logo).comments.by_user.count, logo["comments"]
+    assert_nil logo["stamp"]
+    assert_equal cards(:shipping).closed_by.familiar_name, details.dig(cards(:shipping).id, "stamp", "by")
+    assert_not_includes result.except("_meta").to_json, "fizzy/cards"
+
+    post_modern "tools/call", params: params, token: @write_token, ui: false
+    assert_nil response.parsed_body.dig("result", "_meta", "fizzy/cards")
+  end
+
+  test "listing more cards does not count comments card by card" do
+    params = { name: "card_list", arguments: { account_id: @account_id, board_id: boards(:writebook).id } }
+    assert_queries_match(/COUNT.*"?comments"?.*GROUP BY/im, count: 1) do
+      post_modern "tools/call", params: params, token: @write_token, ui: true
+    end
+  end
+
+  test "Fizzy's own pages never load the widget's stylesheet" do
+    sign_in_as :david
+    get board_path(boards(:writebook))
+    assert_response :success
+    assert_no_match(/board_app/, response.body)
   end
 
   test "unknown ui resource uri fails cleanly on modern and legacy protocols" do

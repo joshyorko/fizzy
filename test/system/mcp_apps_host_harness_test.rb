@@ -150,7 +150,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
 
       assert_selector "[aria-busy='false'] input[type='checkbox'][data-step-id='#{@step.id}']:checked"
 
-      find("button[aria-label='Close card']").click
+      find(".fz-overlay .btn--back").click
       assert_no_selector ".fz-overlay"
       assert_selector ".fizzy-lane .fizzy-card-item[data-card-id='#{@card.id}']"
       page.execute_script(<<~JS, @card.id)
@@ -167,10 +167,10 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
 
       # Move card to Done via live /mcp tools/call through host bridge
       find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
-      within(".fz-stages") { click_button "Done" }
+      within(".card__stages") { click_button "Done" }
       assert_text "Moved ##{@card.number} to Done"
       assert_selector ".card__closed", text: /done/i
-      find("button[aria-label='Close card']").click
+      find(".fz-overlay .btn--back").click
 
       assert_selector "button[aria-label='Exit fullscreen']"
       find("input[aria-label='Filter cards']").set("")
@@ -230,8 +230,8 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Read-only"
       assert_no_selector "button[aria-label='Fullscreen']"
       assert_no_button "Edit"
-      assert_selector ".fz-stages button:disabled", minimum: 3
-      assert_no_selector ".fz-stages button:enabled"
+      assert_selector ".card__stages button:disabled", minimum: 3
+      assert_no_selector ".card__stages button:enabled"
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
       assert_no_selector "[draggable=true], .fizzy-file-input, .fizzy-editor", visible: :all
     end
@@ -263,21 +263,50 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "cards carry what Fizzy's own previews show and the open card keeps its cover, stamp and comments" do
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      @card.image.attach(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "cover.jpg", content_type: "image/jpeg")
+      @card.comments.create!(creator: users(:kevin), body: "<p>Seen on a phone too</p>")
+    end
+
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script("window.__appFrame.style.width = '1250px'")
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      click_button "Open board"
+      within(".fizzy-card-item[data-card-id='#{@card.id}']") do
+        assert_selector ".card__board-name", text: /#{@board.name}/i, visible: :all
+        assert_selector ".card__meta-text--author", text: /#{@card.creator.familiar_name}/i
+        assert_selector ".card__comments", text: @card.comments.by_user.count.to_s
+        find(".fz-opener").click
+      end
+      assert_selector ".fz-overlay .card__background img" do |image|
+        image.evaluate_script("this.complete && this.naturalWidth > 0")
+      end
+      assert_selector ".comment__body", text: "Seen on a phone too"
+      find("body").send_keys("d")
+      assert_selector ".card__closed", text: /done.*by #{users(:david).familiar_name}/im
+      find("body").send_keys(:escape)
+      assert_no_selector ".fz-overlay"
+    end
+  end
+
   test "failed optimistic move rolls back and a new account context clears previous cards" do
     boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script("window.__appFrame.style.width = '1250px'")
     push_board_show_to_host(board_id: @board.id)
 
     within_frame("mcp-app-frame") do
       click_button "Open board"
       find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
-      assert_selector "[aria-busy='false'] .fz-stages button:enabled", minimum: 3
+      assert_selector "[aria-busy='false'] .card__stages button:enabled", minimum: 3
     end
     page.execute_script("window.__failToolName = 'move_card'")
     within_frame("mcp-app-frame") do
       source_column_id = @card.column_id
-      within(".fz-stages") { click_button "Done" }
+      within(".card__stages") { click_button "Done" }
       assert_text "Synthetic move failure"
-      find("button[aria-label='Close card']").click
+      find(".fz-overlay .btn--back").click
       assert_equal source_column_id, find(".fizzy-card-item[data-card-id='#{@card.id}']").ancestor(".fizzy-lane")["data-column-id"]
     end
 
@@ -328,7 +357,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     JS
     within_frame("mcp-app-frame") do
       assert_button "Add to chat"
-      find("button", text: @board.name).click
+      find(".btn--back").click
       assert_no_button "Clear selection"
     end
   end

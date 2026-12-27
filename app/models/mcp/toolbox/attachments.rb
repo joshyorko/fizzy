@@ -10,19 +10,24 @@ module Mcp::Toolbox::Attachments
     # Only expose bounded raster previews of authorized card embeds to the widget.
     # Never give the iframe storage credentials or fetch a URL from user HTML.
     def card_previews(card)
-      card.description.embeds.blobs.first(3).filter_map do |original|
-        next unless original.account_id == card.account_id && original.image?
+      card.description.embeds.blobs.first(3).filter_map { |blob| raster_preview(blob, card) }
+    end
 
-        blob = preview_blob(original)
-        next unless blob && blob.account_id == card.account_id && previewable_raster?(blob)
+    def card_cover(card)
+      raster_preview(card.image.blob, card) if card.image.attached?
+    end
 
-        bytes = blob.download_chunk(0...blob.byte_size)
-        next unless bytes.bytesize == blob.byte_size
-        { name: original.filename.to_s, src: "data:#{blob.content_type};base64,#{Base64.strict_encode64(bytes)}" }
-      rescue StandardError => error
-        Rails.logger.warn("MCP preview unavailable (#{error.class})")
-        nil
-      end
+    def raster_preview(original, card)
+      return unless original.account_id == card.account_id && original.image?
+
+      blob = preview_blob(original)
+      return unless blob && blob.account_id == card.account_id && previewable_raster?(blob)
+
+      bytes = blob.download_chunk(0...blob.byte_size)
+      { name: original.filename.to_s, src: "data:#{blob.content_type};base64,#{Base64.strict_encode64(bytes)}" } if bytes.bytesize == blob.byte_size
+    rescue StandardError => error
+      Rails.logger.warn("MCP preview unavailable (#{error.class})")
+      nil
     end
 
     def previewable_raster?(blob)
