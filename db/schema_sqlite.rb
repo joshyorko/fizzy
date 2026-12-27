@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.2].define(version: 2026_12_27_120000) do
+ActiveRecord::Schema[8.2].define(version: 2026_12_27_130000) do
   create_table "accesses", id: :uuid, force: :cascade do |t|
     t.datetime "accessed_at"
     t.uuid "account_id", null: false
@@ -636,6 +636,7 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_27_120000) do
     t.string "timezone_name", limit: 255
     t.datetime "updated_at", null: false
     t.uuid "user_id", null: false
+    t.json "fizzy_app_preferences"
     t.index ["account_id"], name: "index_user_settings_on_account_id"
     t.index ["user_id", "bundle_email_frequency"], name: "index_user_settings_on_user_id_and_bundle_email_frequency"
     t.index ["user_id"], name: "index_user_settings_on_user_id"

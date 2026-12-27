@@ -19,7 +19,7 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "catalog keeps the file schema and write gates in sync" do
-    tools = Mcp::Toolbox.tool_definitions
+    tools = Mcp::Toolbox.tool_definitions(include_ui: true)
     assert_equal tools.size, tools.pluck(:name).uniq.size
     assert_equal Mcp::Toolbox::WRITE_TOOLS.sort, tools.reject { it.dig(:annotations, :readOnlyHint) }.pluck(:name).sort
     upload = tools.find { it[:name] == "attachment_create" }

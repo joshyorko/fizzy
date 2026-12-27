@@ -163,7 +163,7 @@ class Mcp::Server
       if Mcp::Toolbox.write_tool_name?(name)
         raise Mcp::Toolbox::Forbidden unless @access_token.write?
         raise Mcp::Toolbox::Error.new("Writes are disabled", code: -32602) if Mcp::Toolbox.read_only_mode?
-        raise Mcp::Toolbox::Error.new("Unknown or disabled tool", code: -32602) unless Mcp::Toolbox.tool_definition(name)
+        raise Mcp::Toolbox::Error.new("Unknown or disabled tool", code: -32602) unless Mcp::Toolbox.tool_definition(name, include_ui: ui_extension_enabled?(message))
       end
 
       if params.key?("requestState")

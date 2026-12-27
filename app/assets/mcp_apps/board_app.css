@@ -81,6 +81,54 @@ html, body {
   min-height: 120px;
 }
 
+.fizzy-picker {
+  display: grid;
+  gap: 12px;
+  max-width: 520px;
+}
+
+.fizzy-picker__field {
+  display: grid;
+  gap: 5px;
+  color: var(--fz-ink-muted);
+  font-weight: 600;
+}
+
+.fizzy-picker .fizzy-select {
+  width: 100%;
+}
+
+.fizzy-draft-review {
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  padding: 16px;
+  border: 1px solid var(--fz-border);
+  border-radius: var(--fz-radius);
+  background: var(--fz-bg);
+  color: var(--fz-ink);
+}
+
+.fizzy-draft-review::backdrop { background: rgba(0, 0, 0, 0.45); }
+.fizzy-app {
+  padding-block: calc(12px + var(--safe-top, 0px)) calc(12px + var(--safe-bottom, 0px));
+  padding-inline: calc(12px + var(--safe-left, 0px)) calc(12px + var(--safe-right, 0px));
+  overflow-wrap: anywhere;
+}
+
+.fizzy-app :focus-visible { outline: 2px solid var(--fz-accent); outline-offset: 2px; }
+.fizzy-app[data-compact="true"] .fizzy-card-item { padding-block: 5px; }
+
+.fizzy-app[data-compact="true"] {
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .fizzy-app .fizzy-select { max-width: 100%; min-height: 44px; }
+  .fizzy-header { align-items: flex-start; }
+  .fizzy-actions { max-width: 100%; }
+  .fizzy-btn { min-height: 44px; }
+}
+
 .fizzy-header {
   display: flex;
   align-items: center;
