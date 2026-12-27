@@ -4,7 +4,7 @@
 
 <% if blob.video? %>
   <%= tag.video \
-        src: rails_blob_path(blob),
+        src: rails_blob_path(blob, script_name: Current.account&.slug),
         controls: true,
         preload: :none,
         style: "aspect-ratio: #{width} / #{height};",
@@ -12,14 +12,14 @@
         height: height %>
 <% elsif blob.audio? %>
   <audio controls="true" width="100%" preload="metadata">
-    <source src="<%= rails_blob_path(blob) %>" type="<%= blob.content_type %>">
+    <source src="<%= rails_blob_path(blob, script_name: Current.account&.slug) %>" type="<%= blob.content_type %>">
   </audio>
 <% elsif blob.variable? %>
-  <%= link_to rails_representation_path(blob.variant(variant)), data: { lightbox_target: "image", lightbox_caption_value: blob.filename.to_s } do %>
-    <%= image_tag rails_representation_path(blob.variant(variant)), alt: blob.try(:alt), width: width, height: height %>
+  <%= link_to rails_representation_path(blob.variant(variant), script_name: Current.account&.slug), data: { lightbox_target: "image", lightbox_caption_value: blob.filename.to_s } do %>
+    <%= image_tag rails_representation_path(blob.variant(variant), script_name: Current.account&.slug), alt: blob.try(:alt), width: width, height: height %>
   <% end %>
 <% elsif blob.previewable? %>
-  <%= image_tag rails_representation_path(blob.preview(variant)), alt: blob.try(:alt), width: width, height: height %>
+  <%= image_tag rails_representation_path(blob.preview(variant), script_name: Current.account&.slug), alt: blob.try(:alt), width: width, height: height %>
 <% else %>
   <span class="attachment__icon"><%= blob.filename.extension&.downcase.presence || "unknown" %></span>
 <% end %>

@@ -9,7 +9,7 @@ class PwaControllerTest < ActionDispatch::IntegrationTest
     untenanted { get "/service-worker.js" }
 
     assert_response :success
-    assert_match 'fetchOptions: { mode: "cors" }', response.body
+    assert_match 'fetchOptions: { mode: "cors", credentials: "same-origin" }', response.body
   end
 
   test "service worker omits CORS fetch mode when disabled" do

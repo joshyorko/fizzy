@@ -50,6 +50,7 @@ class McpAppsControllerTest < ActionDispatch::IntegrationTest
     Mcp::Apps::UI_TOOLS.each do |tool_name|
       tool = tools.find { |entry| entry["name"] == tool_name }
       assert_equal Mcp::Apps::BOARD_APP_URI, tool.dig("_meta", "ui", "resourceUri")
+      assert_equal Mcp::Apps::BOARD_APP_URI, tool.dig("_meta", "openai/outputTemplate")
       assert_equal %w[ model app ], tool.dig("_meta", "ui", "visibility")
     end
 

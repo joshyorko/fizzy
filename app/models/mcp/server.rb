@@ -63,7 +63,7 @@ class Mcp::Server
       when "tools/call"
         params = message["params"] || {}
         arguments = params.key?("arguments") && !params["arguments"].nil? ? params["arguments"] : {}
-        response(message["id"], toolbox.call(params["name"], arguments))
+        response(message["id"], toolbox.call(params["name"], arguments, include_ui: ui_extension_enabled?(message)))
       when "resources/list"
         items = resources.list(include_ui: ui_extension_enabled?(message)).sort_by { |resource| resource[:uri] }
         response(message["id"], list_result({ resources: items }, ttl: 0))

@@ -120,6 +120,14 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     html = call_tool("card_update", card_id: @card.id, description: upload["embed"]).dig("card", "description_html")
     assert_includes html, "<img"
     assert_includes html, "moon.jpg"
+    fragment = Nokogiri::HTML.fragment(html)
+    assert fragment.at_css("img")["src"].start_with?("#{@account.slug}/rails/active_storage/")
+    assert fragment.at_css("a.attachment__link")["href"].start_with?("#{@account.slug}/rails/active_storage/")
+
+    result = rpc("card_show", card_id: @card.id).fetch("result")
+    preview = result.dig("_meta", "fizzy/previews", 0, "src")
+    assert_equal "data:image/jpeg;base64,#{Base64.strict_encode64(bytes)}", preview
+    assert_not_includes result.except("_meta").to_json, "data:image/jpeg"
     assert_equal bytes, @card.reload.description.embeds.first.download
   end
 

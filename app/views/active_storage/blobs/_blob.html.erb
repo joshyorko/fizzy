@@ -11,7 +11,7 @@
       <span> · </span>
       <span class="attachment__size"><%= number_to_human_size blob.byte_size %></span>
       <span> · </span>
-      <%= link_to rails_blob_path(blob, disposition: :attachment), class: "attachment__link", download: blob.filename, title: "Download #{blob.filename}" do %>
+      <%= link_to rails_blob_path(blob, disposition: :attachment, script_name: Current.account&.slug), class: "attachment__link", download: blob.filename, title: "Download #{blob.filename}" do %>
         <span>Download</span>
       <% end %>
     </figcaption>
@@ -31,7 +31,7 @@
       <div>
         <span class="attachment__size"><%= number_to_human_size blob.byte_size %></span>
         <span> · </span>
-        <%= link_to rails_blob_path(blob, disposition: :attachment), class: "attachment__link", download: blob.filename, title: "Download #{blob.filename}" do %>
+        <%= link_to rails_blob_path(blob, disposition: :attachment, script_name: Current.account&.slug), class: "attachment__link", download: blob.filename, title: "Download #{blob.filename}" do %>
           <span>Download</span>
         <% end %>
       </div>

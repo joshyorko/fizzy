@@ -35,6 +35,7 @@
     nextPage: null,
     selectedCard: null,
     commentsByCard: new Map(),
+    previewsByCard: new Map(),
     view: "loading",
     filterQuery: "",
     filterStatus: "all",
@@ -206,7 +207,12 @@
     }
 
     if (toolResult.structuredContent && typeof toolResult.structuredContent === "object") {
-      return toolResult.structuredContent;
+      const payload = toolResult.structuredContent;
+      if (payload.card && typeof payload.text === "string") {
+        const previews = toolResult._meta && toolResult._meta["fizzy/previews"];
+        state.previewsByCard.set(payload.card.id, Array.isArray(previews) ? previews.slice(0, 3) : []);
+      }
+      return payload;
     }
 
     const text = toolResult.content && toolResult.content[0] && toolResult.content[0].text;
@@ -664,6 +670,15 @@
       descSection.appendChild(el("div", "fizzy-section__label", "Description"));
       const rich = el("div", "fizzy-richtext");
       renderSanitizedHtml(rich, card.description_html, card.description);
+      for (const preview of state.previewsByCard.get(card.id) || []) {
+        if (!preview || typeof preview.src !== "string" || preview.src.length > 180000 ||
+            !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(preview.src)) continue;
+        const image = el("img", "fizzy-preview");
+        image.alt = preview.name || "Attached image";
+        image.style.cssText = "display:block;max-width:100%;height:auto;margin:8px auto;border-radius:8px";
+        image.src = preview.src;
+        rich.appendChild(image);
+      }
       descSection.appendChild(rich);
       detail.appendChild(descSection);
     }
@@ -898,6 +913,16 @@
     observer.observe(root);
   }
 
+  // Some ChatGPT hosts supply initial widget data through globals only.
+  // Prefer the standard result notification, and never replay stale globals.
+  function loadInitialOutput() {
+    const host = window.openai;
+    if (state.view !== "loading" || !host || !host.toolOutput) return;
+    applyToolResult({ structuredContent: host.toolOutput, _meta: host.toolResponseMetadata });
+  }
+
+  window.addEventListener("openai:set_globals", loadInitialOutput);
+
   async function boot() {
     try {
       const initResult = await sendRequest("ui/initialize", {
@@ -912,12 +937,15 @@
         applyHostContext(initResult.hostContext);
       }
       sendNotification("ui/notifications/initialized", {});
+      setTimeout(loadInitialOutput, 100);
       render();
     } catch (error) {
+      if (state.view !== "loading") return;
       state.banner = { kind: "error", text: error.message || "Failed to initialize MCP App host bridge" };
       render();
     }
   }
 
+  setTimeout(loadInitialOutput, 500);
   boot();
 })();
