@@ -14,6 +14,15 @@ class Mcp::Toolbox
     end
   end
 
+  class Conflict < Error
+    attr_reader :data
+
+    def initialize(message, data:)
+      @data = data
+      super(message, code: -32009)
+    end
+  end
+
   include Attachments
   include AppTools
   include CardDetails
@@ -166,7 +175,8 @@ class Mcp::Toolbox
             description: rich_text_schema("Card description"),
             tag_titles: array_schema("Tag titles to apply, with or without leading #. Use #agent-instructions, #move-to-done, #close-on-complete, or #move-to-<column> for agent workflow cards."),
             steps: array_schema("Checklist step contents to create on the card. Existing matching steps are not duplicated."),
-            golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker.")
+            golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker."),
+            idempotency_key: string_schema("Optional key for safely retrying this create request")
           }, required: [ "account_id", "board_id", "title" ], include_ui: include_ui),
           write_tool("card_update", "Update card", "Use this when the user wants to edit a Fizzy card's title, description, active workflow column, tags, checklist steps, or golden marker.", {
             account_id: string_schema("Account id or account slug"),
@@ -176,14 +186,16 @@ class Mcp::Toolbox
             column_id: string_schema("Column id"),
             tag_titles: array_schema("Tag titles to apply, with or without leading #. Use #agent-instructions, #move-to-done, #close-on-complete, or #move-to-<column> for agent workflow cards."),
             steps: array_schema("Checklist step contents to create on the card. Existing matching steps are not duplicated."),
-            golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker.")
+            golden: boolean_schema("Whether to mark the card with Fizzy's native golden marker."),
+            expected_revision: string_schema("Revision from the card read that this edit is based on")
           }, required: [ "card_id" ], destructive: true, idempotent: true, include_ui: include_ui),
           write_tool("move_card", "Move card", "Use this when the user wants to move a Fizzy card. Use target \"done\", \"not_now\", or \"maybe\" for Fizzy system columns; use column_id or an active workflow column name for ordinary board columns.", {
             account_id: string_schema("Account id or account slug"),
             card_id: string_schema("Card id or card number"),
             target: string_schema("Move target: done, not_now, maybe, backlog, next, or exact active workflow column name"),
             destination: string_schema("Alias for target, accepted for compatibility"),
-            column_id: string_schema("Column id. When present, this takes precedence over target.")
+            column_id: string_schema("Column id. When present, this takes precedence over target."),
+            expected_revision: string_schema("Revision from the card read that this move is based on")
           }, required: [ "card_id" ], destructive: true, idempotent: true, include_ui: include_ui),
           write_tool("card_assign", "Assign card", "Use this when the user wants to assign or unassign a board member on a Fizzy card. Omit assigned to toggle, or pass true/false to set assignment state explicitly.", {
             account_id: string_schema("Account id or account slug"),
@@ -201,7 +213,8 @@ class Mcp::Toolbox
             card_id: string_schema("Card id or card number"),
             step_id: string_schema("Checklist step id"),
             completed: boolean_schema("Whether the checklist step is completed"),
-            content: string_schema("Updated checklist step text")
+            content: string_schema("Updated checklist step text"),
+            expected_revision: string_schema("Revision from the card read that this step edit is based on")
           }, required: [ "card_id", "step_id" ], destructive: true, idempotent: true, include_ui: include_ui),
           read_tool("user_list", "List users", "Use this when the user wants to list active users in an account or members with access to a board.", {
             account_id: string_schema("Account id or account slug"),
@@ -224,7 +237,8 @@ class Mcp::Toolbox
           write_tool("comment_create", "Create comment", "Use this when the user wants to add a comment to a Fizzy card.", {
             account_id: string_schema("Account id or account slug"),
             card_id: string_schema("Card id or card number"),
-            body: rich_text_schema("Comment body")
+            body: rich_text_schema("Comment body"),
+            idempotency_key: string_schema("Optional key for safely retrying this comment request")
           }, required: [ "card_id", "body" ], include_ui: include_ui)
         ] + workflow_definitions + (include_ui ? app_tool_definitions : [])
       end
@@ -451,7 +465,9 @@ class Mcp::Toolbox
             page: { type: "integer", description: "Current 1-based page number" },
             next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
           })
-        when "comment_create", "comment_update"
+        when "comment_create"
+          object_schema(comment: comment_schema, card: card_schema, metadata: card_metadata_schema)
+        when "comment_update"
           object_schema(comment: comment_schema)
         when "notification_list"
           page_schema_for(:notifications, notification_schema)
@@ -594,6 +610,7 @@ class Mcp::Toolbox
       def card_schema
         object_schema({
           id: string_schema("Card id"),
+          revision: string_schema("Current card revision for conditional writes"),
           number: { type: "integer", description: "Card number" },
           title: string_schema("Card title"),
           status: string_schema("User-visible card column or status"),
@@ -841,11 +858,15 @@ class Mcp::Toolbox
         attributes[:column] = board.columns.find(column_id)
       end
 
-      card = nil
-
-      Card.transaction do
-        card = board.cards.create!(attributes)
-        apply_card_workflow(card, arguments)
+      card = Mcp::WriteReceipt.record(
+        actor: user, method: "card_create", key: optional_idempotency_key(arguments),
+        arguments: arguments, scope: user.accessible_cards.published
+      ) do
+        Card.transaction do
+          created = board.cards.create!(attributes)
+          apply_card_workflow(created, arguments)
+          created
+        end
       end
 
       {
@@ -856,7 +877,7 @@ class Mcp::Toolbox
   end
 
   def card_update(arguments)
-    with_locked_card(arguments) do |account, _user, card|
+    change_card(arguments) do |_user, card|
       attributes = {}
       attributes["title"] = optional_string_argument(arguments, "title") if arguments.key?("title")
       attributes["description"] = rich_text(optional_string_argument(arguments, "description"), card.board) if arguments.key?("description")
@@ -864,16 +885,12 @@ class Mcp::Toolbox
       card.update!(attributes) if attributes.present?
       move_card_to_column_argument(card, optional_identifier_argument(arguments, "column_id")) if arguments.key?("column_id")
       apply_card_workflow(card, arguments)
-
-      {
-        card: card_hash(account, card.reload),
-        metadata: card_metadata(account, card)
-      }
+      {}
     end
   end
 
   def move_card(arguments)
-    with_found_card(arguments) do |account, user, card|
+    change_card(arguments) do |user, card|
       target = move_target(arguments)
       column_id = optional_identifier_argument(arguments, "column_id")
 
@@ -884,10 +901,7 @@ class Mcp::Toolbox
         card.triage_into(column)
       end
 
-      {
-        card: card_hash(account, card.reload),
-        metadata: card_metadata(account, card)
-      }
+      {}
     end
   end
 
@@ -930,7 +944,7 @@ class Mcp::Toolbox
   end
 
   def step_update(arguments)
-    with_found_card(arguments) do |account, _user, card|
+    change_card(arguments) do |_user, card|
       step = card.steps.find(required_identifier_argument(arguments, "step_id"))
       attributes = {}
 
@@ -948,13 +962,7 @@ class Mcp::Toolbox
       raise Error.new("completed or content is required", code: -32602) if attributes.empty?
 
       step.update!(attributes)
-      reloaded_card = Card.preloaded.find(card.id)
-
-      {
-        step: step_hash(step.reload),
-        card: card_hash(account, reloaded_card),
-        metadata: card_metadata(account, reloaded_card)
-      }
+      { step: step_hash(step.reload) }
     end
   end
 
@@ -1007,12 +1015,15 @@ class Mcp::Toolbox
   end
 
   def comment_create(arguments)
-    with_locked_card(arguments) do |account, user, card|
-      comment = card.comments.create!(creator: user, body: rich_text(required_string_argument(arguments, "body"), card.board))
+    change_card(arguments) do |user, card|
+      comment = Mcp::WriteReceipt.record(
+        actor: user, method: "comment_create", key: optional_idempotency_key(arguments),
+        arguments: arguments, scope: card.comments
+      ) do
+        card.comments.create!(creator: user, body: rich_text(required_string_argument(arguments, "body"), card.board))
+      end
 
-      {
-        comment: comment_hash(account, comment.reload)
-      }
+      { comment: comment_hash(card.account, comment.reload) }
     end
   end
 
@@ -1085,14 +1096,10 @@ class Mcp::Toolbox
         query = [ query, *filter_values(arguments, "terms") ].compact.join(" ")
       end
       if query.present?
-        page = page_for(arguments)
-        limit = limit_for(arguments)
-        matching_ids = search_cards(user, query, 200).map { |_account, card| card.id }
-        scoped = matching_ids.any? ? cards.where(id: matching_ids) : cards.none
-        paginate_relation(scoped, arguments, page: page, limit: limit)
-      else
-        paginate_relation(cards, arguments)
+        matches = cards.mentioning(query, user: user).distinct
+        cards = matches.exists? ? matches : substring_matches(cards, query)
       end
+      paginate_relation(cards, arguments)
     end
 
     def paginate_relation(relation, arguments, page: page_for(arguments), limit: limit_for(arguments))
@@ -1105,15 +1112,16 @@ class Mcp::Toolbox
     def search_cards(user, query, limit)
       search_records = user.search(query).limit(limit).results
       cards = search_records.map(&:card).uniq
-      cards = fallback_search_cards(user, query, limit) if cards.empty?
+      cards = substring_matches(user.accessible_cards.published.latest, query).limit(limit) if cards.empty?
       cards.map { |card| [ user.account, card ] }
     end
 
-    def fallback_search_cards(user, query, limit)
-      user.accessible_cards.published.preloaded.latest.select do |card|
-        card.title.to_s.match?(/#{Regexp.escape(query)}/i) ||
-          card.description.to_plain_text.match?(/#{Regexp.escape(query)}/i)
-      end.first(limit)
+    def substring_matches(cards, query)
+      pattern = /#{Regexp.escape(query)}/i
+      ids = cards.except(:order, :preload, :includes).with_rich_text_description.find_each.filter_map do |card|
+        card.id if card.title.to_s.match?(pattern) || card.description.to_plain_text.match?(pattern)
+      end
+      cards.where(id: ids)
     end
 
     # Keep the destination stable from rich text validation through the embed save.
@@ -1125,6 +1133,44 @@ class Mcp::Toolbox
           yield account, user, card
         end
       end
+    end
+
+    def change_card(arguments)
+      with_found_card(arguments) do |account, user, found|
+        scope = user.accessible_cards.published.where(board_id: found.board_id)
+        fields = Card.transaction do
+          card = scope.lock.find(found.id)
+          check_expected_revision!(card, arguments)
+          yield user, card
+        end
+
+        # System comments can create a watch and touch the card after commit.
+        card = scope.preloaded.find(found.id)
+        fields.merge(card: card_hash(account, card), metadata: card_metadata(account, card))
+      end
+    end
+
+    def check_expected_revision!(card, arguments)
+      return unless arguments.key?("expected_revision")
+
+      expected = required_string_argument(arguments, "expected_revision")
+      current = card_revision(card)
+      raise Conflict.new("Card changed since it was read", data: {
+        type: "revision_conflict",
+        current_revision: current,
+        recovery: "Read the card again and retry with its current revision"
+      }) unless expected == current
+    end
+
+    def optional_idempotency_key(arguments)
+      return unless arguments.key?("idempotency_key")
+
+      key = required_string_argument(arguments, "idempotency_key")
+      if key.bytesize > 255
+        raise Error.new("idempotency_key must be at most 255 bytes", code: -32602)
+      end
+
+      key
     end
 
     def with_found_card(arguments)
@@ -1461,6 +1507,7 @@ class Mcp::Toolbox
 
       {
         id: card.id,
+        revision: card_revision(card),
         number: card.number,
         title: card.title,
         status: card_status(card),
@@ -1477,6 +1524,10 @@ class Mcp::Toolbox
         created_at: card.created_at.utc.iso8601,
         last_active_at: card.last_active_at.utc.iso8601
       }
+    end
+
+    def card_revision(card)
+      card.updated_at.utc.iso8601(6)
     end
 
     def card_metadata(account, card)

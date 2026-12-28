@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.2].define(version: 2026_12_27_140000) do
+ActiveRecord::Schema[8.2].define(version: 2026_12_28_100000) do
   create_table "accesses", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
     t.datetime "accessed_at"
     t.uuid "account_id", null: false
@@ -419,6 +419,19 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_27_140000) do
     t.index ["board_id"], name: "index_mcp_event_subscriptions_on_board_id"
     t.index ["identity_id", "access_token_id"], name: "idx_on_identity_id_access_token_id_cd9eaf7410"
     t.index ["subscription_id"], name: "index_mcp_event_subscriptions_on_subscription_id", unique: true
+  end
+
+  create_table "mcp_write_receipts", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
+    t.uuid "actor_id", null: false
+    t.uuid "account_id", null: false
+    t.string "method_name", null: false
+    t.string "key_digest", limit: 64, null: false
+    t.string "payload_digest", limit: 64, null: false
+    t.uuid "resource_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["account_id"], name: "index_mcp_write_receipts_on_account_id"
+    t.index ["actor_id", "account_id", "method_name", "key_digest"], name: "index_mcp_write_receipts_on_scope_and_key", unique: true
   end
 
   create_table "mentions", id: :uuid, charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", force: :cascade do |t|
@@ -962,4 +975,7 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_27_140000) do
     t.index ["created_via_id"], name: "index_webhooks_on_created_via_id"
     t.index ["creator_id"], name: "index_webhooks_on_creator_id"
   end
+
+  add_foreign_key "mcp_write_receipts", "accounts", on_delete: :cascade
+  add_foreign_key "mcp_write_receipts", "users", column: "actor_id", on_delete: :cascade
 end

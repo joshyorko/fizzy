@@ -95,6 +95,14 @@ When a call returns `resultType: "input_required"`, present the returned form to
 
 All tools declare `outputSchema` (with nullable `["object", "null"]` for optional values) and complete `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). Argument types are strictly validated and malformed types return JSON-RPC `-32602`.
 
+### Concurrent changes and interrupted writes
+
+Pass the card's `revision` as `expected_revision` for `card_update`, `move_card` and `step_update`. Undo uses the revision returned by the move. A stale write returns JSON-RPC error `-32009` with `data.type` set to `revision_conflict`. Read the card again and compare it with the draft before submitting another edit. Omitting the revision retains unconditional writes.
+
+For `card_create` and `comment_create`, give each intended creation a fresh random `idempotency_key` of 1 to 255 bytes. If the response is lost, repeat the identical request with the same key. The server rechecks access and returns the current resource. A different payload under the same key fails with `-32602`. An inaccessible or deleted resource cannot be replayed. If the original call lacked a key, read the destination before retrying.
+
+Migration `20261228100000` stores a key digest, argument digest and resource ID per account, actor and operation. Receipts persist until the actor or account is deleted. To roll back, stop keyed writes and reconcile pending creates, then revert the code before removing the table. Dropping it removes retry protection for those requests.
+
 ### Card history and activity
 
 Use `account_id` for account and board operations. Card operations take `card_id` as a UUID or a number within an account. For activity, board access, pins and cards, start at `page: 1` and follow `next_page` until null. The default limit is 25 and the maximum is 50.

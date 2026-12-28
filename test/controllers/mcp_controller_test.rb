@@ -887,6 +887,31 @@ class McpControllerTest < ActionDispatch::IntegrationTest
     assert_not_equal page_1["cards"].first["id"], page_2["cards"].first["id"]
   end
 
+  test "card list scopes search before paginating distinct cards even beyond 200 newer matches" do
+    board = boards(:writebook)
+    user = users(:david)
+    cards(:logo).update!(description: "quartzfalcon")
+    cards(:logo).comments.create!(body: "quartzfalcon", creator: user, created_at: 1.day.ago)
+    other_board = Board.create!(name: "Other", creator: user)
+    other_board.cards.insert_all!(200.times.map do |i|
+      { id: ActiveRecord::Type::Uuid.generate, account_id: board.account_id, creator_id: user.id,
+        number: 1_000 + i, title: "quartzfalcon", status: "published", last_active_at: Time.current }
+    end)
+    search_index.batch do |batch|
+      other_board.cards.with_rich_text_description.each { |card| batch.add(card) }
+    end
+
+    untenanted do
+      post mcp_path, params: tool_call("card_list", account_id: @account_id, board_id: board.id,
+        query: "quartzfalcon", limit: 1).to_json, headers: json_headers(@write_token)
+    end
+
+    assert_response :success
+    payload = @response.parsed_body.dig("result", "structuredContent")
+    assert_equal [ cards(:logo).id ], payload.fetch("cards").pluck("id")
+    assert_nil payload["next_page"]
+  end
+
   test "card list rejects inaccessible boards and invalid filter values" do
     untenanted do
       post mcp_path,
