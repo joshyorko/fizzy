@@ -28,6 +28,7 @@ class Mcp::Toolbox
   include CardDetails
   include Workflows
   include Parity
+  include CardProjection
   extend WorkflowCatalog
 
   WRITE_TOOLS = %w[
@@ -161,7 +162,10 @@ class Mcp::Toolbox
             closure: string_schema("Closed during: #{TimeWindowParser::VALUES.join(', ')}"),
             query: string_schema("Optional text search filter within the matching cards"),
             limit: integer_schema("Maximum results"),
-            page: page_schema
+            page: page_schema,
+            projection: string_schema("Set to compact for triage rows without descriptions or files. Omit for full cards."),
+            known: { type: "array", maxItems: 50, description: "Compact page to refresh",
+              items: object_schema(id: string_schema("Card id"), fingerprint: string_schema("Previous fingerprint")) }
           }, required: [ "account_id" ], include_ui: include_ui),
           read_tool("card_show", "Show card", "Use this when the user wants details for one Fizzy card.", {
             account_id: string_schema("Account id or account slug"),
@@ -418,11 +422,16 @@ class Mcp::Toolbox
         when "column_update", "column_create"
           object_schema(column: column_schema)
         when "card_list", "pin_list"
-          object_schema({
+          schema = object_schema({
             cards: array_of_schema(card_schema),
             page: { type: "integer", description: "Current 1-based page number" },
             next_page: nullable_schema({ type: "integer", description: "Next page number when more results exist" })
           })
+          if name == "card_list"
+            compact_card_list_schema(schema)
+          else
+            schema
+          end
         when "card_show"
           object_schema({
             card: card_show_schema,
@@ -537,6 +546,27 @@ class Mcp::Toolbox
           properties: properties,
           required: required || properties.keys.map(&:to_s)
         }
+      end
+
+      def compact_card_list_schema(full)
+        fields = card_schema.fetch(:properties).except(:description, :description_html, :image, :board, :column, :steps)
+        row = object_schema(fields.merge(
+          board_id: string_schema("Board id"),
+          column_id: nullable_schema(string_schema("Workflow column id, null in a system lane")),
+          step_count: { type: "integer", minimum: 0 },
+          completed_step_count: { type: "integer", minimum: 0 },
+          fingerprint: string_schema("Digest of this row's visible facts")
+        ))
+        compact = object_schema(full[:properties].merge(
+          projection: { type: "string", const: "compact" },
+          boards: array_of_schema(object_schema(id: string_schema("Board id"), name: string_schema("Board name"), url: string_schema("Board URL"))),
+          cards: array_of_schema(row)
+        ))
+        delta = object_schema(compact[:properties].merge(
+          order: array_of_schema(string_schema("Card id in current page order")),
+          missing: array_of_schema(string_schema("Known card id absent from this page"))
+        ))
+        { type: "object", oneOf: [ full, compact, delta ].map { |shape| shape.merge(additionalProperties: false) } }
       end
 
       def array_of_schema(item_schema)
@@ -819,15 +849,28 @@ class Mcp::Toolbox
   end
 
   def card_list(arguments)
+    projection = optional_string_argument(arguments, "projection")
+    known = compact_known_rows(arguments) if projection == "compact"
+    if arguments.key?("projection") && projection != "compact"
+      raise Error.new("projection must be compact", code: -32602)
+    end
+    if arguments.key?("known") && projection != "compact"
+      raise Error.new("known requires projection compact", code: -32602)
+    end
+
     with_account(required_account_identifier(arguments)) do |account, user|
-      cards = filtered_cards_relation(user, arguments)
+      cards = filtered_cards_relation(user, arguments, compact: projection == "compact")
       rows, page, next_page = paginate_cards(cards, user, arguments)
 
-      {
-        cards: rows.map { |card| card_hash(account, card) },
-        page: page,
-        next_page: next_page
-      }
+      if projection == "compact"
+        compact_card_list(account, rows, page, next_page, known)
+      else
+        {
+          cards: rows.map { |card| card_hash(account, card) },
+          page: page,
+          next_page: next_page
+        }
+      end
     end
   end
 
@@ -1054,8 +1097,9 @@ class Mcp::Toolbox
       self.class.write_tool_name?(name)
     end
 
-    def filtered_cards_relation(user, arguments)
-      cards = user.accessible_cards.published.preloaded
+    def filtered_cards_relation(user, arguments, compact: false)
+      cards = user.accessible_cards.published
+      cards = compact ? cards.preload(:board, :column, :tags, :assignees, :steps, :closure, :not_now, :goldness) : cards.preloaded
 
       if (board_id = optional_identifier_argument(arguments, "board_id")).present?
         board = user.boards.find(board_id)
