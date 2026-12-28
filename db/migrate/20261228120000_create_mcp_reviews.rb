@@ -6,7 +6,7 @@ class CreateMcpReviews < ActiveRecord::Migration[8.2]
       t.references :board, type: :uuid, null: false, foreign_key: { on_delete: :cascade }
       t.references :access_token, type: :uuid, null: false, foreign_key: { to_table: :identity_access_tokens, on_delete: :cascade }
       t.json :columns, null: false
-      t.datetime :activated_at, null: false
+      t.datetime :activation_event_at
       t.uuid :activation_event_id
       t.datetime :disabled_at
       t.timestamps
@@ -28,7 +28,6 @@ class CreateMcpReviews < ActiveRecord::Migration[8.2]
       t.timestamps
     end
     add_index :mcp_review_items, [ :review_subscription_id, :event_id ], unique: true, name: "index_mcp_review_items_on_subscription_and_event"
-    add_index :mcp_review_items, [ :review_subscription_id, :card_id, :occurred_at ], name: "index_mcp_review_items_on_subscription_and_card"
     add_index :mcp_review_items, [ :review_subscription_id, :card_id, :superseded_at, :reviewed_at ], name: "index_mcp_review_items_on_subscription_card_state"
   end
 end

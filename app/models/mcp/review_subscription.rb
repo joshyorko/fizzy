@@ -43,7 +43,7 @@ class Mcp::ReviewSubscription < ApplicationRecord
       if subscription.new_record? || subscription.disabled_at? || subscription.columns != columns.stringify_keys
         subscription.items.pending.update_all(superseded_at: Time.current) if subscription.persisted?
         last = board.events.reverse_chronologically.first
-        subscription.update!(columns: columns.stringify_keys, disabled_at: nil, activated_at: Time.current, activation_event_id: last&.id)
+        subscription.update!(columns: columns.stringify_keys, disabled_at: nil, activation_event_at: last&.created_at, activation_event_id: last&.id)
       end
       subscription
     end
@@ -102,7 +102,10 @@ class Mcp::ReviewSubscription < ApplicationRecord
       raise Mcp::Toolbox::Forbidden unless authorized? && !Mcp::Toolbox.read_only_mode?
 
       events = eligible_events
-      events = following(events, events.find(after)) if after.present?
+      if after.present?
+        cursor = events.find(after)
+        events = following(events, cursor.created_at, cursor.id)
+      end
       batch = events.order(:created_at, :id).limit(limit + 1).to_a
       batch.first(limit).each { |event| ingest(event) }
       batch[limit - 1].id if batch.size > limit
@@ -150,14 +153,13 @@ class Mcp::ReviewSubscription < ApplicationRecord
 
   private
     def eligible_events
-      events = Event.where(account_id:, board_id:, action: Mcp::Events::EVENT_NAMES.keys).where(created_at: activated_at..)
-      boundary = Event.find_by(id: activation_event_id) if activation_event_id
-      boundary ? following(events, boundary) : events
+      events = Event.where(account_id:, board_id:, action: Mcp::Events::EVENT_NAMES.keys)
+      activation_event_id ? following(events, activation_event_at, activation_event_id) : events
     end
 
-    def following(events, cursor)
-      newer = events.where.not(created_at: ..cursor.created_at)
-      newer.or(events.where(created_at: cursor.created_at).where.not(id: ..cursor.id))
+    def following(events, time, id)
+      newer = events.where.not(created_at: ..time)
+      newer.or(events.where(created_at: time).where.not(id: ..id))
     end
 
     def ingest(event)

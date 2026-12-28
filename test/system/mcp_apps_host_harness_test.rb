@@ -378,10 +378,12 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
   test "a fresh host restores its selected references before accepting another card" do
     second_card = cards(:layout)
     initial_context = {
-      "openai/modelContext" => { "content" => [ model_card_reference(@card), model_card_reference(cards(:radio), account_id: accounts(:initech).external_account_id) ] }
+      "openai/modelContext" => { "content" => [ model_card_reference(@card).merge("text" => "Old title"), model_card_reference(cards(:radio), account_id: accounts(:initech).external_account_id) ] }
     }
     boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ], initial_context: initial_context)
     push_board_show_to_host(board_id: @board.id)
+    assert_selector "iframe[data-context-count='1']"
+    assert_includes page.evaluate_script("window.__actions.at(-1).params.content[0].text"), @card.title
 
     within_frame("mcp-app-frame") do
       click_button "Add ##{second_card.number} to chat"
@@ -393,6 +395,18 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     assert_equal [ @card.id, second_card.id ].sort, outgoing.filter_map { |block| block.dig("_meta", "fizzy/card") }.sort
     assert_equal 1, outgoing.count { |block| block.dig("_meta", "fizzy/card") == @card.id }
     assert_not_includes outgoing.filter_map { |block| block.dig("_meta", "fizzy/card") }, cards(:radio).id
+  end
+
+  test "a remount withdraws inaccessible references before another user gesture" do
+    context = { "openai/modelContext" => { "updateId" => "old", "content" => [ model_card_reference(cards(:radio)) ] } }
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ], initial_context: context)
+    push_board_show_to_host(board_id: @board.id)
+    assert_selector "iframe[data-context-count='0']"
+    within_frame("mcp-app-frame") do
+      assert_text @card.title
+      assert_no_selector ".fz-tray"
+    end
+    assert_equal 1, page.evaluate_script("window.__actions.length")
   end
 
   test "sharing an image survives a remount and respects removal by the host" do
@@ -1319,6 +1333,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                 }, "*");
               } else if (["ui/message", "ui/update-model-context"].includes(msg.method)) {
                 window.__actions.push(msg);
+                if (msg.method === "ui/update-model-context") iframe.dataset.contextCount = msg.params.content.length;
                 if (msg.method === "ui/update-model-context" && window.__holdContextUpdates) {
                   window.__pendingContextUpdates.push(msg);
                   for (const resolve of window.__contextHoldWaiters.splice(0)) resolve();

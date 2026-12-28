@@ -98,6 +98,18 @@ class Mcp::ReviewSubscriptionTest < ActiveSupport::TestCase
     end
   end
 
+  test "an event committed after the activation snapshot survives an earlier writer timestamp" do
+    with_env "FIZZY_MCP_REVIEW", "true" do
+      Current.with(user: users(:kevin)) { cards(:logo).update!(title: "Already committed") }
+      subscription = travel(5.seconds) { subscribe }
+      travel 2.seconds do
+        Current.with(user: users(:kevin)) { cards(:layout).update!(title: "Committed just after the snapshot") }
+      end
+      subscription.reconcile!
+      assert_equal [ cards(:layout).id ], subscription.items.pending.pluck(:card_id)
+    end
+  end
+
   test "delivery rechecks membership and the exact token on every retry" do
     with_env "FIZZY_MCP_REVIEW", "true" do
       subscription = subscribe

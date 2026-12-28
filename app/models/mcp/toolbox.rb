@@ -1244,9 +1244,8 @@ class Mcp::Toolbox
           yield user, card
         end
 
-        # System comments can create a watch and touch the card after commit.
-        card = scope.preloaded.find(found.id)
-        fields.merge(card: card_hash(account, card), metadata: card_metadata(account, card))
+        committed_card = scope.preloaded.find(found.id)
+        fields.merge(card: card_hash(account, committed_card), metadata: card_metadata(account, committed_card))
       end
     end
 

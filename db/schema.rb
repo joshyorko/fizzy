@@ -438,7 +438,6 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_28_120000) do
     t.index ["card_id"], name: "index_mcp_review_items_on_card_id"
     t.index ["column_id"], name: "index_mcp_review_items_on_column_id"
     t.index ["event_id"], name: "index_mcp_review_items_on_event_id"
-    t.index ["review_subscription_id", "card_id", "occurred_at"], name: "index_mcp_review_items_on_subscription_and_card"
     t.index ["review_subscription_id", "card_id", "superseded_at", "reviewed_at"], name: "index_mcp_review_items_on_subscription_card_state"
     t.index ["review_subscription_id", "event_id"], name: "index_mcp_review_items_on_subscription_and_event", unique: true
     t.index ["review_subscription_id"], name: "index_mcp_review_items_on_review_subscription_id"
@@ -451,7 +450,7 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_28_120000) do
     t.uuid "board_id", null: false
     t.uuid "access_token_id", null: false
     t.json "columns", null: false
-    t.datetime "activated_at", null: false
+    t.datetime "activation_event_at"
     t.uuid "activation_event_id"
     t.datetime "disabled_at"
     t.datetime "created_at", null: false

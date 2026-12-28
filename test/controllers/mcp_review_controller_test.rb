@@ -24,6 +24,8 @@ class McpReviewControllerTest < ActionDispatch::IntegrationTest
 
     assert_empty names & review_tool_names
     assert Mcp::Events.enabled?
+    assert_equal(-32602, rpc("review_queue").dig("error", "code"))
+    assert_equal(-32602, rpc("review_configure", columns: configured_columns).dig("error", "code"))
   end
 
   test "configuration, read-only queue rows and receipts use the authenticated actor" do
