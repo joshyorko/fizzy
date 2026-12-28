@@ -35,6 +35,16 @@ These steps require a separately authorized test installation. Local tests use R
 
 For Events, keep subscription verification and delivery on a mock transport. Do not connect a live callback or start an automation as part of this checklist.
 
+## Local host coverage for #234
+
+The [Rails host test](../../test/system/mcp_apps_host_harness_test.rb) uses a sandboxed iframe, synthetic accounts, real MCP calls and a simulated parent. It exercises 360-pixel mobile and expanded desktop layouts, light and dark themes, a floating composer, reduced motion, a WebDriver touch pointer, keyboard focus and draft preservation. It also drops a reply acknowledgement after the database commit. Retrying the same draft must leave one attributed comment with its formatting and file.
+
+Expanded desktop hosts can offer `fizzy_focus_visible_card`, `fizzy_highlight_visible_cards`, `fizzy_filter_visible_cards` and `fizzy_next_unresolved_card`. These controls operate on loaded cards. They never write to Fizzy or share context. The local host simulates registration, rejection and teardown. Without WebMCP, use the same visible controls. The authenticated server still enforces all writes.
+
+For composer search, enter an exact number such as `#42` or a title fragment. Check the account and board before choosing. In settings, select account and board labels. The server stores IDs and checks access again on launch. Only the person using the widget can choose to share an image or post a reply.
+
+[Live acceptance #217](https://github.com/joshyorko/fizzy/issues/217) still needs authorized installations. Check actual sidebar placement, conversation panel transitions, WebMCP discovery, attachment groups, native settings, OS file pickers, keyboard and safe-area geometry on each device. The local host cannot establish those results.
+
 ## Configuration and rollback
 
 Apply the user settings migration before enabling the UI. Desktop HTTPS routing requires the instance's configured HTTPS `BASE_URL`. The server checks that exact origin and reauthorizes the URL's account and resource. Without it, use the account and board picker. For multi-account tokens the settings record belongs to the first active membership sorted by account UUID. Bound tokens always use their own membership. Roll back application code before reverting the preferences migration. Removing the column discards saved UI defaults.
