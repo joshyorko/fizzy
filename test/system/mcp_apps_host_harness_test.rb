@@ -549,6 +549,45 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     assert_equal empty.merge("page" => 1), page.evaluate_script("window.__mcpCalls.at(-1).arguments")
   end
 
+  test "compact refresh reconciles each loaded page in order and opens full detail on demand" do
+    @card.steps.create!(content: "Only in detail")
+    @card.update!(description: "Full body on request")
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
+    filters = { "account_id" => @board.account_id, "board_id" => @board.id, "projection" => "compact", "limit" => 2 }
+    push_card_list_to_host(arguments: filters)
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-card-item", count: 2
+      click_button "Load more cards"
+      assert_selector ".fizzy-card-item", count: 4
+      Current.with(user: users(:kevin)) { @card.update!(title: "Changed after loading two pages") }
+      advance_clock
+      assert_selector ".fizzy-card-item:first-child", text: "Changed after loading two pages"
+      expected = @board.cards.published.latest.limit(4).pluck(:id)
+      assert_equal expected, all(".fizzy-card-item", count: 4).map { it["data-card-id"] }
+      assert_no_text "Full body on request"
+      assert_no_text "Only in detail"
+    end
+    assert_equal [ 1, 2 ], page.evaluate_script("window.__mcpCalls.filter(call => call.arguments.known?.length === 2).map(call => call.arguments.page)")
+    assert_not_includes page.evaluate_script("window.__hostLog"), "tools/call:card_show"
+    within_frame("mcp-app-frame") do
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+      assert_text "Full body on request"
+      assert_text "Only in detail"
+      assert_button "Show comments"
+    end
+  end
+
+  test "incomplete compact delta falls back once to an authorized complete page" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    push_card_list_to_host(arguments: { "account_id" => @board.account_id, "board_id" => @board.id, "projection" => "compact" })
+    within_frame("mcp-app-frame") { assert_text @card.title }
+    Current.with(user: users(:kevin)) { @card.update!(title: "Recovered by the full page") }
+    page.execute_script("window.__dropChangedRows = true")
+    advance_host_clock_and_refocus
+    within_frame("mcp-app-frame") { assert_text "Recovered by the full page" }
+    assert_equal [ true, false ], page.evaluate_script("window.__mcpCalls.map(call => !!call.arguments.known)")
+  end
+
   test "refresh reconciles edited and removed comments across loaded pages while keeping a draft" do
     card = cards(:buy_domain)
     comments = Current.with(user: users(:kevin)) do
@@ -946,10 +985,11 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
 
     def advance_host_clock_and_refocus
-      within_frame("mcp-app-frame") do
-        page.execute_script("window.__hostNow = Date.now(); Date.now = () => window.__hostNow")
-        page.execute_script("window.__hostNow += 10_001; window.dispatchEvent(new Event('focus'))")
-      end
+      within_frame("mcp-app-frame") { advance_clock }
+    end
+
+    def advance_clock
+      page.execute_script("window.__hostNow = Date.now() + 10_001; Date.now = () => window.__hostNow; window.dispatchEvent(new Event('focus'))")
     end
 
     def build_host_html(available_display_modes:, initial_context: {})
@@ -1053,6 +1093,10 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                   return;
                 }
                 const rpc = await callMcp("tools/call", msg.params);
+                if (window.__dropChangedRows && msg.params.arguments.known) {
+                  rpc.result.structuredContent.order.push("unknown-card");
+                  window.__dropChangedRows = false;
+                }
                 if (window.__interruptAfter === msg.params.name) {
                   window.__interruptAfter = null;
                   iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, error: { message: "Timed out waiting for tools/call" } }, "*");

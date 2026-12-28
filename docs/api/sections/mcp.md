@@ -111,6 +111,14 @@ On `card_list`, combine existing filters with `creator_id`, `closer_id`, `stale_
 
 Use `move_card` for columns and system states. **Moving between boards changes who can see the card.** The native move clears its workflow column and moves its history. When you can administer a private destination, Fizzy also grants its current assignees access to that board.
 
+### Compact board reads
+
+Pass `projection: "compact"` to `card_list` for board triage. Omit it for the existing full cards. Compact pages include one `boards` entry per board. Cards reference the board by ID and include the lane, assignees, tags, golden marker, checklist counts, last activity and link. Use `card_show` for details and `comment_list` for discussion.
+
+To refresh a page, repeat its filters, sort, page and limit. Add `known` with up to 50 distinct `{id, fingerprint}` pairs from that compact page. The server checks access again. It returns changed or new `cards`, the complete page `order` and the caller's `missing` IDs. A page exit can mean a reorder, filter change, deletion or access loss. Never infer a deletion from an exit.
+
+Replace the board summaries, remove missing rows, apply changes and follow `order`. If the page cannot be reconstructed, omit `known` and read it again. Refresh each loaded page when ordering changes. Pages are separate reads, so concurrent changes can still shift a boundary. See [measurements and limits](../../mcp/compact_boards.md).
+
 ### Attach a file to a card or comment
 
 1. Call `attachment_create` with the destination account and board. Supply exactly one of `content_base64` (standard base64, no data URI) or `file`. You can include a filename, content type hint, caption and expected hex SHA-256. Empty files and files over 10 MiB (10,485,760 bytes) are rejected.
