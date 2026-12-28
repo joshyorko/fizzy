@@ -85,6 +85,10 @@ Read tools require the `read` scope. Mutating tools require `read write` (or a `
 - `card_image_assign` (pending upload's `image_signed_id`), `card_image_remove`
 - `user_profile_update`, `user_avatar_remove` (defaults to yourself, subject to native profile permissions)
 
+### Optional review queue
+
+With `FIZZY_MCP_REVIEW=true`, `review_queue` reads the connected grant's pending work or receipts. Write grants can also use `review_configure`, `review_reconcile` and `review_record`. The [review guide](../../mcp/review.md) describes activation, evidence, explicit completion, recovery and rollback. Review is independent of outbound MCP Events.
+
 ### Confirmation
 
 Apply the confirmation migration with the normal Rails migrations before enabling sensitive actions. The table stores the token and identity IDs, account key, operation, argument digest and timestamps. Challenges expire in five minutes and can be consumed once. New challenges prune expired records. Roll back application code before reverting the migration. This invalidates outstanding challenges.

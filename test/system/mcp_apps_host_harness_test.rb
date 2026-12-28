@@ -378,10 +378,12 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
   test "a fresh host restores its selected references before accepting another card" do
     second_card = cards(:layout)
     initial_context = {
-      "openai/modelContext" => { "content" => [ model_card_reference(@card), model_card_reference(cards(:radio), account_id: accounts(:initech).external_account_id) ] }
+      "openai/modelContext" => { "content" => [ model_card_reference(@card).merge("text" => "Old title"), model_card_reference(cards(:radio), account_id: accounts(:initech).external_account_id) ] }
     }
     boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ], initial_context: initial_context)
     push_board_show_to_host(board_id: @board.id)
+    assert_selector "iframe[data-context-count='1']"
+    assert_includes page.evaluate_script("window.__actions.at(-1).params.content[0].text"), @card.title
 
     within_frame("mcp-app-frame") do
       click_button "Add ##{second_card.number} to chat"
@@ -393,6 +395,18 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     assert_equal [ @card.id, second_card.id ].sort, outgoing.filter_map { |block| block.dig("_meta", "fizzy/card") }.sort
     assert_equal 1, outgoing.count { |block| block.dig("_meta", "fizzy/card") == @card.id }
     assert_not_includes outgoing.filter_map { |block| block.dig("_meta", "fizzy/card") }, cards(:radio).id
+  end
+
+  test "a remount withdraws inaccessible references before another user gesture" do
+    context = { "openai/modelContext" => { "updateId" => "old", "content" => [ model_card_reference(cards(:radio)) ] } }
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ], initial_context: context)
+    push_board_show_to_host(board_id: @board.id)
+    assert_selector "iframe[data-context-count='0']"
+    within_frame("mcp-app-frame") do
+      assert_text @card.title
+      assert_no_selector ".fz-tray"
+    end
+    assert_equal 1, page.evaluate_script("window.__actions.length")
   end
 
   test "sharing an image survives a remount and respects removal by the host" do
@@ -407,12 +421,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       click_button "Add to chat"
       assert_button "In this chat"
     end
-    page.execute_script(<<~JS)
-      window.__initialContext = { "openai/modelContext": { updateId: "remount", content: window.__actions.at(-1).params.content } };
-      window.__hostLog = [];
-      window.__appFrame.srcdoc = window.__appFrame.srcdoc;
-    JS
-    wait_until_host_ready
+    remount_with_selection
     push_board_show_to_host(board_id: @board.id)
     within_frame("mcp-app-frame") do
       assert_text "1 card in this chat"
@@ -753,6 +762,97 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "filtered review keeps two attached cards current across remount, completion and a second operator's reply" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    filters = { account_id: @board.account_id, board_id: @board.id, column_id: @card.column_id, tag: "web", limit: 2 }
+    other = cards(:layout)
+    push_card_list_to_host(arguments: filters)
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{@card.number} to chat"
+      click_button "Add ##{other.number} to chat"
+      assert_text "2 cards in this chat"
+    end
+    remount_with_selection
+    push_card_list_to_host(arguments: filters)
+    within_frame("mcp-app-frame") do
+      assert_text "2 cards in this chat"
+      find(".fz-result[data-card-id='#{@card.id}'] .fz-opener").click
+      within(".card__stages") { click_button "Done" }
+      assert_text "Moved ##{@card.number} to Done"
+      find(".btn--back").click
+      assert_selector ".fz-result", count: 1, text: other.title
+      click_button "Ask about them"
+      find("[aria-label='Review draft']").set("Which of these still needs a decision?")
+      click_button "Draft in this chat"
+      assert_no_selector "[aria-label='Review draft']"
+    end
+    attached = page.evaluate_script("window.__actions.filter(item => item.method === 'ui/update-model-context').at(-1).params.content")
+    assert_equal 2, attached.length
+    assert_includes attached.find { it.dig("_meta", "fizzy/card") == @card.id }.fetch("text"), " · Done"
+    assert_includes attached.find { it.dig("_meta", "fizzy/card") == other.id }.fetch("text"), " · #{other.board_column_name}"
+    assert_equal false, page.evaluate_script("window.__actions.find(item => item.method === 'ui/message').params._meta['openai/message'].send")
+    within_frame("mcp-app-frame") do
+      find(".fz-result .fz-opener").click
+      find("[aria-label='Fullscreen']").click
+      assert_selector ".comment__body", minimum: 1
+      click_button "Reply"
+      find("[aria-label='Reply to ##{other.number}']").send_keys("Unsent decision")
+      top = page.evaluate_script("document.querySelector('.fz-overlay').scrollTop = 96")
+      Current.with(user: users(:kevin)) { other.comments.create!(body: "One more detail for review") }
+      advance_clock
+      assert_selector ".comment__body", text: "One more detail for review"
+      assert_equal top, page.evaluate_script("document.querySelector('.fz-overlay').scrollTop")
+      assert_selector ".fz-controls .fizzy-editor", text: "Unsent decision"
+      find(".fz-overlay .btn--back").click
+      assert_selector ".fizzy-card-item", count: 1, text: other.title, visible: :all
+      assert_text "2 cards in this chat"
+    end
+    assert_equal @card.column_id, page.evaluate_script("window.__mcpCalls.at(-1).arguments.column_id")
+    assert_equal "web", page.evaluate_script("window.__mcpCalls.at(-1).arguments.tag")
+  end
+
+  test "an opt-in queue recovers a missed event and records one review without closing the card" do
+    prior = ENV["FIZZY_MCP_REVIEW"]
+    ENV["FIZZY_MCP_REVIEW"] = "true"
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script("window.__appFrame.style.width = '375px'")
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      click_button "Review queue"
+      select "Review", from: "Needs a decision"
+      select "Triage", from: "Recheck"
+      select "On Hold", from: "Waiting"
+      find("select[aria-label='In progress']").select("In progress")
+      click_button "Save queue"
+      assert_text "No pending reviews."
+      Current.with(user: users(:kevin)) { @card.triage_into(columns(:writebook_review)) }
+      click_button "Recover missed activity"
+      assert_selector ".fz-queue__card", count: 1, text: @card.title
+      assert_selector ".fz-queue__card", text: users(:kevin).name
+      assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+      click_button "Draft reply"
+      assert_selector ".fz-controls .fizzy-editor:focus"
+      find(".btn--back").click
+      within(".fz-queue__card") { click_button "Review", exact: true }
+      find("[aria-label='Outcome']").set("Checked the cover proof")
+      find("[aria-label='Remaining blocker']").set("Waiting on approval")
+      click_button "Record review and leave open"
+      assert_selector ".fz-receipt", text: "Checked the cover proof"
+      assert_selector ".fz-receipt", text: users(:david).name
+      assert_selector ".fz-receipt a[href*='/cards/#{@card.number}']"
+      assert_text "Waiting on approval"
+      click_button "Recover missed activity"
+      assert_text "No pending reviews."
+      click_button "Receipts"
+      assert_selector ".fz-receipt", count: 1
+    end
+    assert @card.reload.open?
+    assert_equal columns(:writebook_review), @card.column
+    assert_empty page.evaluate_script("window.__actions")
+  ensure
+    ENV["FIZZY_MCP_REVIEW"] = prior
+  end
+
   test "expanded desktop tools navigate visible cards without writing or sharing" do
     boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ], initial_context: { platform: "desktop" })
     within_frame("mcp-app-frame") do
@@ -1006,6 +1106,15 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
   end
 
   private
+    def remount_with_selection
+      page.execute_script(<<~JS)
+        window.__initialContext = { "openai/modelContext": { updateId: "remount", content: window.__actions.at(-1).params.content } };
+        window.__hostLog = [];
+        window.__appFrame.srcdoc = window.__appFrame.srcdoc;
+      JS
+      wait_until_host_ready
+    end
+
     def invoke_view_tool(name, arguments = {})
       page.evaluate_async_script(<<~JS, name, arguments)
         const [ name, input, done ] = arguments;
@@ -1224,6 +1333,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                 }, "*");
               } else if (["ui/message", "ui/update-model-context"].includes(msg.method)) {
                 window.__actions.push(msg);
+                if (msg.method === "ui/update-model-context") iframe.dataset.contextCount = msg.params.content.length;
                 if (msg.method === "ui/update-model-context" && window.__holdContextUpdates) {
                   window.__pendingContextUpdates.push(msg);
                   for (const resolve of window.__contextHoldWaiters.splice(0)) resolve();

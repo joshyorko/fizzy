@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.2].define(version: 2026_12_28_100000) do
+ActiveRecord::Schema[8.2].define(version: 2026_12_28_120000) do
   create_table "accesses", id: :uuid, force: :cascade do |t|
     t.datetime "accessed_at"
     t.uuid "account_id", null: false
@@ -434,6 +434,47 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_28_100000) do
     t.index ["subscription_id"], name: "index_mcp_event_subscriptions_on_subscription_id", unique: true
   end
 
+  create_table "mcp_review_items", id: :uuid, force: :cascade do |t|
+    t.uuid "review_subscription_id", null: false
+    t.uuid "event_id", null: false
+    t.uuid "card_id", null: false
+    t.uuid "column_id"
+    t.datetime "occurred_at", null: false
+    t.datetime "superseded_at"
+    t.uuid "reviewed_by_id"
+    t.datetime "reviewed_at"
+    t.string "action", limit: 255
+    t.text "outcome", limit: 65535
+    t.text "blocker", limit: 65535
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["card_id"], name: "index_mcp_review_items_on_card_id"
+    t.index ["column_id"], name: "index_mcp_review_items_on_column_id"
+    t.index ["event_id"], name: "index_mcp_review_items_on_event_id"
+    t.index ["review_subscription_id", "card_id", "superseded_at", "reviewed_at"], name: "index_mcp_review_items_on_subscription_card_state"
+    t.index ["review_subscription_id", "event_id"], name: "index_mcp_review_items_on_subscription_and_event", unique: true
+    t.index ["review_subscription_id"], name: "index_mcp_review_items_on_review_subscription_id"
+    t.index ["reviewed_by_id"], name: "index_mcp_review_items_on_reviewed_by_id"
+  end
+
+  create_table "mcp_review_subscriptions", id: :uuid, force: :cascade do |t|
+    t.uuid "account_id", null: false
+    t.uuid "user_id", null: false
+    t.uuid "board_id", null: false
+    t.uuid "access_token_id", null: false
+    t.json "columns", null: false
+    t.datetime "activation_event_at"
+    t.uuid "activation_event_id"
+    t.datetime "disabled_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["access_token_id", "board_id"], name: "index_mcp_review_subscriptions_on_grant_and_board", unique: true
+    t.index ["access_token_id"], name: "index_mcp_review_subscriptions_on_access_token_id"
+    t.index ["account_id"], name: "index_mcp_review_subscriptions_on_account_id"
+    t.index ["board_id"], name: "index_mcp_review_subscriptions_on_board_id"
+    t.index ["user_id"], name: "index_mcp_review_subscriptions_on_user_id"
+  end
+
   create_table "mcp_write_receipts", id: :uuid, force: :cascade do |t|
     t.uuid "actor_id", null: false
     t.uuid "account_id", null: false
@@ -749,6 +790,15 @@ ActiveRecord::Schema[8.2].define(version: 2026_12_28_100000) do
     t.index ["creator_id"], name: "index_webhooks_on_creator_id"
   end
 
+  add_foreign_key "mcp_review_items", "cards", on_delete: :cascade
+  add_foreign_key "mcp_review_items", "columns", on_delete: :nullify
+  add_foreign_key "mcp_review_items", "events", on_delete: :cascade
+  add_foreign_key "mcp_review_items", "mcp_review_subscriptions", column: "review_subscription_id", on_delete: :cascade
+  add_foreign_key "mcp_review_items", "users", column: "reviewed_by_id", on_delete: :nullify
+  add_foreign_key "mcp_review_subscriptions", "accounts", on_delete: :cascade
+  add_foreign_key "mcp_review_subscriptions", "boards", on_delete: :cascade
+  add_foreign_key "mcp_review_subscriptions", "identity_access_tokens", column: "access_token_id", on_delete: :cascade
+  add_foreign_key "mcp_review_subscriptions", "users", on_delete: :cascade
   add_foreign_key "mcp_write_receipts", "accounts", on_delete: :cascade
   add_foreign_key "mcp_write_receipts", "users", column: "actor_id", on_delete: :cascade
   execute "CREATE VIRTUAL TABLE search_records_fts USING fts5(\n        title,\n        content,\n        tokenize='porter'\n      )"

@@ -119,6 +119,7 @@ module Mcp::Toolbox::Workflows
     end
 
     def filter_card_sets(cards, arguments)
+      cards = cards.active if arguments.key?("column_id") || arguments.key?("column_ids")
       { "board_ids" => :board_id, "column_ids" => :column_id, "card_ids" => :id, "creator_ids" => :creator_id }.each do |key, column|
         cards = cards.where(column => filter_values(arguments, key)) if arguments.key?(key)
       end
