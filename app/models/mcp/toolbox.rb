@@ -205,12 +205,14 @@ class Mcp::Toolbox
             account_id: string_schema("Account id or account slug"),
             card_id: string_schema("Card id or card number"),
             assignee_id: string_schema("User id of an active board member"),
-            assigned: boolean_schema("Optional explicit assignment state: true to assign, false to unassign; omit to toggle")
+            assigned: boolean_schema("Set true to assign, false to unassign. Omit to toggle."),
+            expected_revision: string_schema("Revision read before changing assignment")
           }, required: [ "card_id", "assignee_id" ], destructive: true, include_ui: include_ui),
           write_tool("step_create", "Create checklist step", "Use this when the user wants to add a checklist step to a Fizzy card.", {
             account_id: string_schema("Account id or account slug"),
             card_id: string_schema("Card id or card number"),
-            content: string_schema("Checklist step text")
+            content: string_schema("Checklist step text"),
+            expected_revision: string_schema("Revision read before adding the step")
           }, required: [ "card_id", "content" ], include_ui: include_ui),
           write_tool("step_update", "Update checklist step", "Use this when the user wants to mark a checklist step completed or incomplete, or edit its text.", {
             account_id: string_schema("Account id or account slug"),
@@ -251,7 +253,9 @@ class Mcp::Toolbox
         tools = [
           read_tool("fizzy_launch", "Fizzy", "Choose an account and board.", {}),
           read_tool("fizzy_mentions", "Find boards and cards", "Search accessible names and titles.", {
-            query: string_schema("Search text, which may be empty")
+            query: string_schema("Exact card number or title text, which may be empty"),
+            account_id: string_schema("Optional account id or account slug to scope matches"),
+            board_id: string_schema("Optional accessible board id; requires account_id")
           }, required: [ "query" ]),
           read_tool("fizzy_preferences", "Fizzy settings", "Read your current settings and available choices.", {}),
           write_tool("fizzy_preferences_update", "Save Fizzy settings", "Change your own workspace defaults.", {
@@ -746,7 +750,8 @@ class Mcp::Toolbox
     raise Forbidden if write_tool?(name) && !@access_token.write?
     raise Error.new("Invalid arguments", code: -32602) unless arguments.is_a?(Hash)
 
-    @last_account_id = @access_token.account_id if @access_token.account_bound?
+    @last_account_id = @access_token.account_bound? ? @access_token.account_id : nil
+    @last_user = nil
     @include_ui = include_ui
     @edit_html = nil
     @card_previews = nil
@@ -949,7 +954,7 @@ class Mcp::Toolbox
   end
 
   def card_assign(arguments)
-    with_found_card(arguments) do |account, _user, card|
+    change_card(arguments) do |_user, card|
       assignee = card.board.users.active.find(required_identifier_argument(arguments, "assignee_id"))
 
       if arguments.key?("assigned") && !arguments["assigned"].nil?
@@ -959,30 +964,17 @@ class Mcp::Toolbox
         card.toggle_assignment(assignee)
       end
 
-      reloaded_card = Card.preloaded.find(card.id)
-
-      {
-        card: card_hash(account, reloaded_card),
-        assignee: user_summary_hash(assignee),
-        assigned: reloaded_card.assigned_to?(assignee),
-        metadata: card_metadata(account, reloaded_card)
-      }
+      { assignee: user_summary_hash(assignee), assigned: card.assignments.exists?(assignee: assignee) }
     end
   end
 
   def step_create(arguments)
-    with_found_card(arguments) do |account, _user, card|
+    change_card(arguments) do |_user, card|
       content = required_string_argument(arguments, "content").strip
       raise Error.new("content is required", code: -32602) if content.blank?
 
       step = card.steps.create!(content: content)
-      reloaded_card = Card.preloaded.find(card.id)
-
-      {
-        step: step_hash(step),
-        card: card_hash(account, reloaded_card),
-        metadata: card_metadata(account, reloaded_card)
-      }
+      { step: step_hash(step) }
     end
   end
 
@@ -1080,6 +1072,9 @@ class Mcp::Toolbox
       meta["fizzy/cards"] = card_details(@shown_cards) if @include_ui && @shown_cards.any? && (payload.key?(:card) || payload.key?(:cards))
       meta["fizzy/editHtml"] = @edit_html if !@edit_html.nil? && @include_ui && @access_token.write? && !self.class.read_only_mode?
       meta["fizzy/context"] = { account_id: @last_account_id } if @last_account_id.present?
+      if @include_ui && @last_user && @last_user.account_id == @last_account_id
+        meta["fizzy/context"][:user] = user_summary_hash(@last_user)
+      end
 
       {
         content: [ { type: "text", text: JSON.pretty_generate(payload) } ],
@@ -1265,6 +1260,7 @@ class Mcp::Toolbox
 
     def with_current(account, user, &)
       @last_account_id = account.id
+      @last_user = user
       Current.with(account: account, identity: @identity, user: user, &)
     end
 

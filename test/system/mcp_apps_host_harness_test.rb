@@ -230,6 +230,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       assert_text "Read-only"
       assert_no_selector "button[aria-label='Fullscreen']"
       assert_no_button "Edit"
+      assert_no_selector ".fz-controls"
       assert_selector ".card__stages button:disabled", minimum: 3
       assert_no_selector ".card__stages button:enabled"
       assert find("input[type='checkbox'][data-step-id='#{@step.id}']").disabled?
@@ -737,6 +738,8 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     context, draft = page.evaluate_script("window.__actions")
     assert_includes context.dig("params", "content", 0, "text"), "fizzy://accounts/#{@board.account_id}/cards/#{@card.id}"
     assert_includes context.dig("params", "content", 0, "text"), @card.id
+    assert_includes context.dig("params", "content", 0, "_meta", "openai/group", "title"), @board.name
+    assert_includes context.dig("params", "content", 0, "_meta", "openai/description"), @card.board_column_name
     refute_match(/description_html|signed_id|data:image/, context.to_json)
     assert_equal({ "target" => "new", "send" => false }, draft.dig("params", "_meta", "openai/message"))
     page.execute_script(<<~JS)
@@ -748,6 +751,145 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       find(".btn--back").click
       assert_no_button "Clear selection"
     end
+  end
+
+  test "expanded desktop tools navigate visible cards without writing or sharing" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ], initial_context: { platform: "desktop" })
+    within_frame("mcp-app-frame") do
+      page.execute_script(<<~JS)
+        window.tools = new Map();
+        Object.defineProperty(document, "modelContext", { configurable: true, value: {
+          registerTool(tool, { signal }) {
+            if (typeof tool.execute !== "function") throw new TypeError();
+            window.tools.set(tool.name, tool);
+            signal.addEventListener("abort", () => window.tools.delete(tool.name));
+          }
+        }});
+      JS
+    end
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      assert_text @card.title
+      assert_equal 0, page.evaluate_script("window.tools.size")
+      click_button "Open board"
+      assert_selector ".fizzy-kanban"
+      assert_equal 4, page.evaluate_script("window.tools.size")
+      invoke_view_tool("highlight_visible_cards", cards: [ { number: @card.number } ])
+      assert_selector ".fz-highlight[data-card-id='#{@card.id}']"
+      invoke_view_tool("filter_visible_cards", query: "logo")
+      assert_equal "logo", find("[name='filter']").value
+      invoke_view_tool("focus_visible_card", number: cards(:layout).number)
+      assert_no_selector ".fz-overlay"
+      invoke_view_tool("filter_visible_cards", query: "")
+      invoke_view_tool("focus_visible_card", number: @card.number)
+      assert_selector ".fz-overlay .fizzy-detail__title", text: @card.title
+      invoke_view_tool("next_unresolved_card")
+      assert_selector ".fz-overlay .fizzy-detail__title"
+      assert_no_selector ".fz-overlay .fizzy-detail__title", text: @card.title
+      find("body").send_keys(:escape)
+      assert_selector ".fz-opener:focus"
+      find("button[aria-label='Exit fullscreen']").click
+      assert_selector ".fz-result"
+      assert_equal 0, page.evaluate_script("window.tools.size")
+    end
+    assert_empty page.evaluate_script("window.__actions")
+    tools = page.evaluate_script("window.__hostLog.filter(item => item.startsWith('tools/call:'))")
+    assert_empty tools.uniq - %w[ tools/call:card_list tools/call:card_show tools/call:comment_list tools/call:column_list ]
+  end
+
+  test "rejected WebMCP stays usable with keyboard controls and reduced motion" do
+    browser = page.driver.browser
+    browser.execute_cdp("Emulation.setEmulatedMedia", features: [ { name: "prefers-reduced-motion", value: "reduce" } ])
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ], initial_context: { platform: "desktop" })
+    within_frame("mcp-app-frame") do
+      page.execute_script(<<~JS)
+        window.attempts = 0;
+        Object.defineProperty(document, "modelContext", { value: {
+          registerTool() { window.attempts++; throw new Error("Unsupported"); }
+        }});
+      JS
+    end
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      click_button "Open board"
+      opener = find(".fz-opener", match: :first)
+      opener.send_keys(:enter)
+      assert_selector ".fz-overlay"
+      assert_equal "none", find(".fz-overlay .card-perma").evaluate_script("getComputedStyle(this).animationName")
+      find("body").send_keys(:escape)
+      assert_selector ".fz-opener:focus"
+      assert_equal 1, page.evaluate_script("window.attempts")
+    end
+  ensure
+    browser&.execute_cdp("Emulation.setEmulatedMedia", features: [])
+  end
+
+  test "reply keeps formatting and its attachment after a lost acknowledgement" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    page.execute_script("window.__interruptAfter = 'comment_create'")
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      assert_selector ".fz-controls", text: "#{users(:david).name} · #{@board.name} ##{@card.number}"
+      click_button "Reply"
+      editor = find("[aria-label='Reply to ##{@card.number}']")
+      editor.send_keys("Evidence received", [ :control, "a" ], [ :control, "b" ])
+      find("[aria-label='Attach files to reply']", visible: :all).set(file_fixture("moon.jpg").to_s)
+      assert_text "Attachment ready"
+      assert_selector ".fz-controls .fz-chip", text: "moon.jpg"
+      click_button "Post reply"
+      assert_text "No reply from Fizzy", wait: 10
+      assert_selector ".fz-controls .fizzy-editor", text: "Evidence received"
+      click_button "Post reply"
+      assert_text "replied to ##{@card.number}", wait: 10
+      assert_selector ".comment__body", text: "Evidence received", count: 1
+    end
+    comment = @card.comments.select { it.body.to_plain_text.include?("Evidence received") }.sole
+    assert_equal users(:david), comment.creator
+    assert_match %r{<(strong|b)>Evidence received</}, comment.body.body.to_html
+    assert_equal [ "moon.jpg" ], comment.body.embeds.blobs.map { it.filename.to_s }
+    assert_empty page.evaluate_script("window.__actions")
+  end
+
+  test "a narrow mobile review keeps actions clear of the composer and preserves the reply across modes" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ],
+      initial_context: { platform: "mobile", theme: "dark", safeAreaInsets: { top: 16, bottom: 20 },
+        "openai/occludingRects" => [ { x: 8, y: 510, width: 340, height: 120 } ] })
+    page.execute_script("window.__appFrame.style.width = '360px'")
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Reply"
+      find("[aria-label='Reply to ##{@card.number}']").send_keys("Unsent on mobile")
+      find("button[aria-label='Fullscreen']").click
+      assert_selector ".fz-overlay .fz-controls", text: "Unsent on mobile"
+      assert_equal "dark", page.evaluate_script("getComputedStyle(document.documentElement).colorScheme")
+      assert_operator find(".fz-overlay").evaluate_script("this.getBoundingClientRect().bottom"), :<=, 510
+      assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+      click_button "Assign"
+      click_button "Assign #{users(:david).name}"
+      assert_text "Assignment saved"
+      click_button "Add step"
+      find("[aria-label='New step']").set("Check on a phone")
+      click_button "Save step"
+      assert_text "Step added"
+      target = find(".card__stages button", text: /review/i)
+      target.execute_script("this.scrollIntoView({block: 'center', inline: 'center'})")
+      touch = page.driver.browser.action
+      touch.add_pointer_input(:touch, "finger")
+      touch.click(target.native, device: "finger").perform
+      assert_text "Moved ##{@card.number} to Review"
+      click_button "Reply"
+      assert_selector ".fz-controls .fizzy-editor", text: "Unsent on mobile"
+    end
+    page.execute_script('window.__sendHostContext({ theme: "light", "openai/occludingRects": [], displayMode: "inline" })')
+    within_frame("mcp-app-frame") do
+      assert_no_selector ".fz-overlay"
+      assert_equal "light", page.evaluate_script("getComputedStyle(document.documentElement).colorScheme")
+      assert_selector ".fz-controls .fizzy-editor", text: "Unsent on mobile"
+    end
+    assert @card.reload.assigned_to?(users(:david))
+    assert @card.steps.exists?(content: "Check on a phone")
+    assert_equal columns(:writebook_review), @card.active_workflow_column
+    assert_empty page.evaluate_script("window.__actions")
   end
 
   test "Library attachment is explicit, modal rejection falls back and state omits private data" do
@@ -864,6 +1006,13 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
   end
 
   private
+    def invoke_view_tool(name, arguments = {})
+      page.evaluate_async_script(<<~JS, name, arguments)
+        const [ name, input, done ] = arguments;
+        window.tools.get("fizzy_" + name).execute(input).then(done);
+      JS
+    end
+
     def boot_host_harness(token:, available_display_modes:, initial_context: {})
       rails_server = Capybara.current_session.server
       rails_server.boot

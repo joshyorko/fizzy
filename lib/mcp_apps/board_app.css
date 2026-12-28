@@ -31,7 +31,7 @@ body { min-block-size: 0; }
   padding-inline: calc(var(--gutter) + var(--safe-left, 0px)) calc(var(--gutter) + var(--safe-right, 0px));
 }
 
-[data-display-mode="fullscreen"] .fizzy-app[data-view]:not([data-view="picker"]) { block-size: 100dvh; overflow: hidden; }
+[data-display-mode="fullscreen"] .fizzy-app[data-view]:not([data-view="picker"]) { block-size: calc(100dvh - var(--composer-inset, 0px)); overflow: hidden; }
 .fizzy-app[data-compact="true"] { --gutter: 10px; gap: 8px; }
 .fizzy-empty, .fz-muted { color: var(--color-ink-dark); }
 .fizzy-empty { margin: 0; padding: 18px; text-align: center; }
@@ -158,6 +158,7 @@ body { min-block-size: 0; }
 .fizzy-card-item { cursor: pointer; }
 .fz-opener { border-radius: inherit; inset: 0; position: absolute; z-index: 1 !important; }
 .fz-attach.btn { color: var(--card-text-color); z-index: 3; }
+.fizzy-card-item.fz-highlight { outline: 3px solid var(--color-link); outline-offset: -3px; }
 .fz-attach.btn[aria-pressed="true"] { --btn-background: var(--color-link); --btn-color: var(--color-ink-inverted); color: var(--color-ink-inverted); }
 
 /* Board */
@@ -247,7 +248,7 @@ body { min-block-size: 0; }
 }
 
 /* Card */
-.fz-overlay { background: var(--color-canvas); inset: 0; overflow-y: auto; overscroll-behavior: contain; padding: calc(14px + var(--safe-top, 0px)) clamp(14px, 3vw, 40px) calc(32px + var(--safe-bottom, 0px)); position: fixed; z-index: var(--z-popup); }
+.fz-overlay { background: var(--color-canvas); inset: 0 0 var(--composer-inset, 0px); overflow-y: auto; overscroll-behavior: contain; padding: calc(14px + var(--safe-top, 0px)) max(14px, var(--safe-right, 0px), 3vw) calc(32px + var(--safe-bottom, 0px)) max(14px, var(--safe-left, 0px), 3vw); position: fixed; z-index: var(--z-popup); }
 .fz-overlay.is-entering .card-perma { animation: fz-enter 220ms var(--ease-out-expo); }
 @keyframes fz-enter { from { opacity: 0; translate: 0 14px; } }
 
@@ -257,6 +258,24 @@ body { min-block-size: 0; }
 .fz-ask { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; order: 2; }
 .fz-card-view .fz-draft { order: 3; }
 .fz-card-view .comments { order: 4; }
+.fz-controls { display: grid; gap: 10px; inline-size: min(100%, 720px); justify-self: center; min-inline-size: 0; order: 2; }
+.fz-controls > .fz-row { justify-content: center; }
+.fz-controls__target { color: var(--color-ink-dark); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.fz-controls .fz-btn { max-inline-size: 100%; overflow-wrap: anywhere; white-space: normal; }
+.fz-controls .fz-btn:is([aria-pressed="true"], [aria-expanded="true"]) { box-shadow: inset 0 0 0 2px var(--color-link); }
+.fz-controls .fz-editing { background: var(--color-canvas); border: 1px solid var(--color-ink-light); border-radius: 12px; grid-template-columns: minmax(0, 1fr); padding: 12px; }
+.fz-controls .fz-editor-tools { border-block-start: none; padding-block-start: 0; }
+.fz-controls .fizzy-editor { min-block-size: 4em; overflow-wrap: anywhere; }
+.fz-controls .fz-editing:focus-within { border-color: var(--color-link); }
+@media (max-width: 639px) {
+  .fz-controls__target { flex-basis: 100%; text-align: center; }
+  .fz-controls .fz-btn { min-block-size: 44px; }
+  .fz-controls .fizzy-editor, .fz-controls .fz-select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fz-overlay.is-entering .card-perma, .fizzy-app .fz-refresh .icon, body .fizzy-banner { animation: none; }
+  .fizzy-app, .fizzy-app * { scroll-behavior: auto !important; transition-duration: 0s !important; }
+}
 .fz-draft { background: var(--color-canvas); border-radius: 6px; box-shadow: 0 0 0 2px var(--color-link); display: grid; gap: 8px; padding: 10px; }
 .fz-draft__text { background: none; border: 0; color: inherit; field-sizing: content; inline-size: 100%; line-height: 1.45; min-block-size: 5em; outline: none !important; padding: 2px; resize: vertical; }
 
@@ -282,11 +301,12 @@ html:not([data-display-mode="fullscreen"]) .fizzy-detail .card__title { font-siz
 @media (min-width: 960px) {
   .fz-overlay { gap: 18px 14px; grid-template-columns: auto minmax(0, 1fr); }
   .fz-overlay .fz-ask { justify-content: end; order: 0; }
-  .fz-overlay :is(.card-perma, .fz-draft, .comments) { grid-column: 1 / -1; }
+  .fz-overlay :is(.card-perma, .fz-draft, .comments, .fz-controls) { grid-column: 1 / -1; }
   .fz-overlay .fz-draft { inline-size: min(100%, 1120px); justify-self: center; order: 0; }
 }
 @media (max-width: 639px) {
-  .fz-overlay { padding-inline: 0; }
+  .fz-overlay { padding-inline: var(--safe-left, 0px) var(--safe-right, 0px); }
+  .fz-overlay .fz-controls { inline-size: calc(100% - 24px); }
   .fz-overlay > .btn--back, .fz-overlay .fz-ask, .fz-overlay .fz-draft, .fz-overlay .comments { margin-inline: 12px; }
   .fz-card-view .card__stages { inline-size: 100%; order: -1; scrollbar-width: none; }
   .fz-card-view .card__column-name { flex: 1 0 auto; inline-size: auto; min-block-size: 38px; }
@@ -344,8 +364,8 @@ html:not([data-display-mode="fullscreen"]) .fizzy-detail .card__title { font-siz
 /* What the conversation can see, and what just happened */
 .fz-tray { align-items: center; align-self: center; flex: none; background: var(--color-canvas); border-radius: 99px; box-shadow: var(--shadow); color: var(--color-ink); display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 6px 8px 6px 14px; }
 .fz-tray .icon--check-circle { color: var(--color-link); --icon-size: 17px; }
-.fz-notices { display: grid; inset: auto 12px calc(14px + var(--safe-bottom, 0px)); justify-items: center; pointer-events: none; position: fixed; z-index: var(--z-flash); }
+.fz-notices { display: grid; inset: auto 12px calc(14px + var(--safe-bottom, 0px) + var(--composer-inset, 0px)); justify-items: center; pointer-events: none; position: fixed; z-index: var(--z-flash); }
 .fizzy-banner { align-items: center; animation: fz-enter 200ms var(--ease-out-expo); background: var(--color-ink); border-radius: 99px; color: var(--color-canvas); display: flex; font-size: 13px; font-weight: 600; gap: 12px; min-block-size: 40px; padding: 4px 16px; }
 .fizzy-banner--error { background: var(--color-negative); color: var(--color-white); }
 .fizzy-banner .fz-btn { pointer-events: auto; --btn-background: transparent; color: inherit; margin-inline-end: -10px; min-block-size: 30px; text-decoration: underline; }
-body:has(.fz-tray, .fz-overlay .card-perma__notch) .fz-notices { inset-block-end: calc(72px + var(--safe-bottom, 0px)); }
+body:has(.fz-tray, .fz-overlay .card-perma__notch) .fz-notices { inset-block-end: calc(72px + var(--safe-bottom, 0px) + var(--composer-inset, 0px)); }
