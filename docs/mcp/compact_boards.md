@@ -4,14 +4,14 @@ In the Fizzy widget, choose **Compact cards** in settings before opening a board
 
 ## Local SQLite results
 
-Dakota ran commit `27b2552382a7f26ba1ab6ea9b055f561e6778c15` with Ruby 4.0.10. Each sample read every page of one synthetic board through the Rails MCP endpoint with widget capabilities. The two formats used identical rows, filters and page size. The script checked every response, distinct IDs, row count, order and equal triage facts. All 28 measured reads succeeded.
+Dakota ran commit `ec4ee7af397212e175900436fe6ac2f2e680b62a` with Ruby 4.0.10. Each sample read every page of one synthetic board through the Rails MCP endpoint with widget capabilities. The two formats used identical rows, filters and page size. The script checked every response, distinct IDs, row count, order and equal triage facts. All 28 measured reads succeeded.
 
 | Cards | Projection | Body bytes | SQL statements | Requests | Median ms | Range ms | Median CPU ms |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16 | full | 227,568 | 98 | 1 | 107.6 | 89.9 to 113 | 106.9 |
-| 16 | compact | 23,083 | 18 | 1 | 15.1 | 14.4 to 24.2 | 15 |
-| 61 | full | 867,345 | 348 | 3 | 398 | 379.4 to 476.1 | 395.4 |
-| 61 | compact | 87,439 | 53 | 3 | 53.7 | 47.5 to 67.3 | 53.5 |
+| 16 | full | 227,568 | 98 | 1 | 137.2 | 102.1 to 153.3 | 131.6 |
+| 16 | compact | 23,083 | 18 | 1 | 16.8 | 15.4 to 28.7 | 16.7 |
+| 61 | full | 867,345 | 348 | 3 | 367.6 | 360.6 to 380.3 | 365.3 |
+| 61 | compact | 87,439 | 53 | 3 | 52.7 | 44.4 to 58.2 | 52.4 |
 
 The compact response reduced serialized bytes by 89.9% on both fixtures. Bytes include the full JSON-RPC envelope, text fallback, structured result and metadata before compression. Counts exclude cached queries, schema lookups and transaction control. Each mode had one warm-up followed by seven measured reads in alternating order. The test used 25 rows per page.
 
