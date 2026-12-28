@@ -304,6 +304,7 @@ html:not([data-display-mode="fullscreen"]) .fizzy-detail .card__title { font-siz
 .attachment__caption { align-items: center; }
 
 .fizzy-editor { cursor: text; min-block-size: 7em; outline: none !important; }
+.fz-conflict { border-inline-start: 3px solid currentColor; margin-block: 1em; overflow-wrap: anywhere; padding-inline: 1em; white-space: pre-wrap; }
 .fizzy-editor.is-empty { position: relative; }
 .fizzy-editor.is-empty::before { color: var(--color-ink-dark); content: attr(data-placeholder); inset: 0 auto auto 0; pointer-events: none; position: absolute; }
 .fz-editing { display: grid; gap: 10px; }

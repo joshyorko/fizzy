@@ -324,6 +324,393 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     end
   end
 
+  test "concurrent edits keep the local draft and show the other operator's saved text" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Edit"
+      find("[aria-label='Edit card title']").set("My draft")
+      Current.with(user: users(:kevin)) { @card.update!(title: "Their title", description: "Their explanation") }
+      click_button "Save changes"
+      assert_selector ".fz-conflict", text: "Their title"
+      assert_selector ".fz-conflict", text: "Their explanation"
+      assert_equal "My draft", find("[aria-label='Edit card title']").value
+      assert_equal "Their title", @card.reload.title
+      click_button "Save my edits"
+      assert_text "Saved"
+    end
+    assert_equal "My draft", @card.reload.title
+    assert_equal "Their explanation", @card.description.to_plain_text
+  end
+
+  test "undo keeps a newer move made by another operator" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      within(".card__stages") { click_button "Done" }
+      assert_text "Moved ##{@card.number} to Done"
+      Current.with(user: users(:kevin)) { @card.reload.triage_into(columns(:writebook_in_progress)) }
+      click_button "Undo"
+      assert_text "This card changed"
+      assert_selector ".card__column-name--current", text: /in progress/i
+    end
+    assert_equal columns(:writebook_in_progress), @card.reload.active_workflow_column
+  end
+
+  test "a lost response on create can be retried without duplicating the card" do
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+    page.execute_script("window.__interruptAfter = 'card_create'")
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      click_button "Add a card"
+      find("[aria-label='New card title']").set("Interrupted create")
+      click_button "Add card"
+      assert_text "No reply from Fizzy"
+      assert_equal 1, @board.cards.where(title: "Interrupted create").count
+      click_button "Add card"
+      assert_text "Added #"
+      assert_selector ".fizzy-card-item", text: "Interrupted create", count: 1
+    end
+    assert_equal 1, @board.cards.where(title: "Interrupted create").count
+  end
+
+  test "a fresh host restores its selected references before accepting another card" do
+    second_card = cards(:layout)
+    initial_context = {
+      "openai/modelContext" => { "content" => [ model_card_reference(@card), model_card_reference(cards(:radio), account_id: accounts(:initech).external_account_id) ] }
+    }
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ], initial_context: initial_context)
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{second_card.number} to chat"
+      assert_text "2 cards in this chat"
+      click_button "Ask about them"
+    end
+
+    outgoing = page.evaluate_script("window.__actions.filter(action => action.method === 'ui/update-model-context').at(-1).params.content")
+    assert_equal [ @card.id, second_card.id ].sort, outgoing.filter_map { |block| block.dig("_meta", "fizzy/card") }.sort
+    assert_equal 1, outgoing.count { |block| block.dig("_meta", "fizzy/card") == @card.id }
+    assert_not_includes outgoing.filter_map { |block| block.dig("_meta", "fizzy/card") }, cards(:radio).id
+  end
+
+  test "sharing an image survives a remount and respects removal by the host" do
+    Current.with(user: users(:david)) do
+      blob = ActiveStorage::Blob.create_and_upload!(io: StringIO.new(file_fixture("moon.jpg").binread), filename: "moon.jpg", content_type: "image/jpeg")
+      @card.update!(description: %(<action-text-attachment sgid="#{blob.attachable_sgid}"></action-text-attachment>))
+    end
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
+    push_card_show_to_host(card_id: @card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Share in chat"
+      click_button "Add to chat"
+      assert_button "In this chat"
+    end
+    page.execute_script(<<~JS)
+      window.__initialContext = { "openai/modelContext": { updateId: "remount", content: window.__actions.at(-1).params.content } };
+      window.__hostLog = [];
+      window.__appFrame.srcdoc = window.__appFrame.srcdoc;
+    JS
+    wait_until_host_ready
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      assert_text "1 card in this chat"
+      click_button "Add ##{cards(:layout).number} to chat"
+      assert_text "2 cards in this chat"
+    end
+    assert_equal %w[ text text image ], page.evaluate_script("window.__actions.at(-1).params.content.map(block => block.type)")
+    page.execute_script('window.__sendHostContext({ "openai/modelContext": null })')
+    within_frame("mcp-app-frame") do
+      assert_no_selector ".fz-tray"
+      click_button "Add ##{cards(:layout).number} to chat"
+      assert_text "1 card in this chat"
+    end
+    assert_equal %w[ text ], page.evaluate_script("window.__actions.at(-1).params.content.map(block => block.type)")
+  end
+
+  test "refocusing a revoked board withdraws its cards from the widget and composer" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{@card.number} to chat"
+      assert_text "1 card in this chat"
+    end
+    accesses(:writebook_david).destroy!
+    advance_host_clock_and_refocus
+    within_frame("mcp-app-frame") do
+      assert_text "This list is no longer available"
+      assert_no_selector ".fizzy-card-item, .fz-tray"
+      assert_no_text @board.name
+    end
+    assert_equal 0, page.evaluate_script("window.__actions.at(-1).params.content.length")
+  end
+
+  test "selected card summaries reflect acknowledged moves edits and checklist updates" do
+    second_card = cards(:layout)
+    @step = @card.steps.create!(content: "Finish the public checklist")
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{@card.number} to chat"
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+      within(".card__stages") { click_button "Done" }
+      assert_text "Moved ##{@card.number} to Done"
+      click_button "Edit"
+      find("[aria-label='Edit card title']").set("Updated widget title")
+      click_button "Save changes"
+      assert_text "Saved"
+      checkbox = find("input[type='checkbox'][data-step-id='#{@step.id}']")
+      checkbox.click
+      assert_selector "[aria-busy='false'] input[type='checkbox'][data-step-id='#{@step.id}']:checked"
+      find(".btn--back").click
+      click_button "Add ##{second_card.number} to chat"
+      click_button "Ask about them"
+    end
+
+    outgoing = page.evaluate_script("window.__actions.filter(action => action.method === 'ui/update-model-context').at(-1).params.content")
+    reference = outgoing.find { |block| block.dig("_meta", "fizzy/card") == @card.id }
+    assert_includes reference.fetch("text"), "Updated widget title · Done"
+    assert_not_includes reference.fetch("text"), "Finish the public checklist"
+  end
+
+  test "refresh preserves the scoped card list filters and page size" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    arguments = {
+      "account_id" => @board.account_id,
+      "board_id" => @board.id,
+      "column_id" => columns(:writebook_triage).id,
+      "tag" => "web",
+      "query" => "logo",
+      "sorted_by" => "newest",
+      "limit" => 12,
+      "page" => 1
+    }
+    push_card_list_to_host(arguments: arguments)
+
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-card-item", count: 1
+      click_button "Refresh"
+      assert_selector ".fizzy-card-item"
+    end
+
+    refresh = page.evaluate_script("window.__mcpCalls.filter(call => call.name === 'card_list').at(-1).arguments")
+    assert_equal arguments.except("page"), refresh.except("page")
+    assert_equal 1, refresh["page"]
+  end
+
+  test "focus reconciliation removes a card that left the complete filtered result" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    second_card = cards(:layout)
+    push_card_list_to_host(arguments: {
+      "account_id" => @account_id,
+      "board_id" => @board.id,
+      "column_id" => columns(:writebook_triage).id,
+      "limit" => 50,
+      "page" => 1
+    })
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+      assert_selector ".fizzy-card-item[data-card-id='#{second_card.id}']"
+    end
+
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      @card.update!(column: columns(:writebook_in_progress))
+    end
+    advance_host_clock_and_refocus
+
+    within_frame("mcp-app-frame") do
+      assert_no_selector ".fizzy-card-item[data-card-id='#{@card.id}']"
+      assert_selector ".fizzy-card-item[data-card-id='#{second_card.id}']"
+    end
+  end
+
+  test "an empty or multi-board list refreshes without adopting the previous board" do
+    other = Board.create!(name: "Another board", creator: users(:david))
+    Current.with(user: users(:david)) { other.cards.create!(title: "From another board", status: "published") }
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    scope = { "account_id" => @board.account_id, "board_ids" => [ @board.id, other.id ], "limit" => 10 }
+    push_card_list_to_host(arguments: scope)
+    within_frame("mcp-app-frame") do
+      assert_text "From another board"
+      assert_text @card.title
+      click_button "Refresh"
+      assert_selector "[aria-busy='false'] .fizzy-card-item", text: "From another board"
+    end
+    assert_equal scope.merge("page" => 1), page.evaluate_script("window.__mcpCalls.at(-1).arguments")
+    empty = scope.merge("tag" => "no-match")
+    push_card_list_to_host(arguments: empty)
+    within_frame("mcp-app-frame") do
+      assert_text "No cards yet"
+      click_button "Refresh"
+      assert_selector "[aria-busy='false']", text: "No cards yet"
+      assert_no_selector ".fizzy-card-item"
+    end
+    assert_equal empty.merge("page" => 1), page.evaluate_script("window.__mcpCalls.at(-1).arguments")
+  end
+
+  test "compact refresh reconciles each loaded page in order and opens full detail on demand" do
+    @card.steps.create!(content: "Only in detail")
+    @card.update!(description: "Full body on request")
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
+    filters = { "account_id" => @board.account_id, "board_id" => @board.id, "projection" => "compact", "limit" => 2 }
+    push_card_list_to_host(arguments: filters)
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-card-item", count: 2
+      click_button "Load more cards"
+      assert_selector ".fizzy-card-item", count: 4
+      Current.with(user: users(:kevin)) { @card.update!(title: "Changed after loading two pages") }
+      advance_clock
+      assert_selector ".fizzy-card-item:first-child", text: "Changed after loading two pages"
+      expected = @board.cards.published.latest.limit(4).pluck(:id)
+      assert_equal expected, all(".fizzy-card-item", count: 4).map { it["data-card-id"] }
+      assert_no_text "Full body on request"
+      assert_no_text "Only in detail"
+    end
+    assert_equal [ 1, 2 ], page.evaluate_script("window.__mcpCalls.filter(call => call.arguments.known?.length === 2).map(call => call.arguments.page)")
+    assert_not_includes page.evaluate_script("window.__hostLog"), "tools/call:card_show"
+    within_frame("mcp-app-frame") do
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+      assert_text "Full body on request"
+      assert_text "Only in detail"
+      assert_button "Show comments"
+    end
+  end
+
+  test "incomplete compact delta falls back once to an authorized complete page" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    push_card_list_to_host(arguments: { "account_id" => @board.account_id, "board_id" => @board.id, "projection" => "compact" })
+    within_frame("mcp-app-frame") { assert_text @card.title }
+    Current.with(user: users(:kevin)) { @card.update!(title: "Recovered by the full page") }
+    page.execute_script("window.__dropChangedRows = true")
+    advance_host_clock_and_refocus
+    within_frame("mcp-app-frame") { assert_text "Recovered by the full page" }
+    assert_equal [ true, false ], page.evaluate_script("window.__mcpCalls.map(call => !!call.arguments.known)")
+  end
+
+  test "refresh reconciles edited and removed comments across loaded pages while keeping a draft" do
+    card = cards(:buy_domain)
+    comments = Current.with(user: users(:kevin)) do
+      26.times.map { |i| card.comments.create!(body: "History row #{i}.", created_at: (60 - i).minutes.ago) }
+    end
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+    push_card_show_to_host(card_id: card.id)
+    within_frame("mcp-app-frame") do
+      click_button "Show comments"
+      click_button "Load more comments"
+      assert_text "History row 25."
+      click_button "Edit"
+      find("[aria-label='Edit card title']").set("Not saved")
+      Current.with(user: users(:kevin)) do
+        comments.first.update!(body: "Revised first row")
+        comments.second.destroy!
+        card.comments.create!(body: "New final row")
+      end
+      click_button "Refresh"
+      assert_text "New final row"
+      assert_text "Revised first row"
+      assert_no_text "History row 1."
+      assert_selector ".comment__body", text: "History row 25.", count: 1
+      assert_equal "Not saved", find("[aria-label='Edit card title']").value
+    end
+  end
+
+  test "refocus shows a second operator comment without dropping the open card" do
+    @card = cards(:buy_domain)
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+    push_board_show_to_host(board_id: @board.id)
+    within_frame("mcp-app-frame") do
+      find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+      assert_selector ".fizzy-detail__title", text: @card.title
+      click_button "Show comments"
+      assert_text "No comments yet."
+    end
+
+    Current.with(account: accounts(:"37s"), user: users(:kevin)) do
+      @card.comments.create!(creator: users(:kevin), body: "Second operator left a decision note")
+    end
+    advance_host_clock_and_refocus
+
+    within_frame("mcp-app-frame") do
+      assert_selector ".fizzy-detail__title", text: @card.title
+      assert_text "Second operator left a decision note"
+    end
+  end
+
+  test "search continuation uses its own cursor and makes the fifty first result reachable" do
+    boot_host_harness(token: @read_token, available_display_modes: %w[ inline fullscreen ])
+    Current.with(account: accounts(:"37s"), user: users(:david)) do
+      51.times do |index|
+        @board.cards.create!(title: "Synthetic search result #{index + 1}", creator: users(:david), status: "published", column: columns(:writebook_triage))
+      end
+    end
+    push_card_list_to_host(arguments: { "account_id" => @account_id, "board_id" => @board.id, "limit" => 50, "page" => 1 })
+
+    within_frame("mcp-app-frame") do
+      click_button "Open board"
+      find("input[aria-label='Filter cards']").set("Synthetic search result")
+      click_button "Search the whole board"
+      assert_button "Search more results"
+      click_button "Search more results"
+      assert_selector ".fizzy-card-item", count: 51, visible: :all
+      assert_equal 51, all(".fizzy-card-item", visible: :all).map { it["data-card-id"] }.uniq.size
+      assert_no_button "Search more results"
+      find("input[aria-label='Filter cards']").set("")
+      assert_button "Load more cards"
+      assert_selector ".fizzy-card-item", count: 50, visible: :all
+    end
+
+    calls = page.evaluate_script("window.__mcpCalls.filter(call => call.name === 'card_list').map(call => call.arguments)")
+    assert_equal 2, calls.last["page"]
+    assert_equal "Synthetic search result", calls.last["query"]
+    assert_equal 50, calls.last["limit"]
+    assert_equal 51, @board.cards.where("title LIKE ?", "Synthetic search result %").count
+  end
+
+  test "two-card selection and host clearing remain available during an in-flight update" do
+    second_card = cards(:layout)
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{@card.number} to chat"
+      assert_text "1 card in this chat"
+    end
+    page.execute_script("window.__holdContextUpdates = true")
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{second_card.number} to chat"
+    end
+    page.evaluate_async_script("window.__waitForHeldContextUpdate().then(arguments[0])")
+    page.execute_script(<<~JS)
+      window.__holdContextUpdates = false;
+      window.__sendHostContext({ "openai/modelContext": null });
+      window.__releaseContextUpdates();
+    JS
+
+    within_frame("mcp-app-frame") do
+      assert_no_text "cards in this chat"
+      assert_no_button "Clear selection"
+      assert_no_selector ".fz-tray"
+    end
+  end
+
+  test "the host accepts two selected cards and clears the selection" do
+    second_card = cards(:layout)
+    boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+    push_board_show_to_host(board_id: @board.id)
+
+    within_frame("mcp-app-frame") do
+      click_button "Add ##{@card.number} to chat"
+      click_button "Add ##{second_card.number} to chat"
+      assert_text "2 cards in this chat"
+      click_button "Clear selection"
+      assert_no_selector ".fz-tray"
+    end
+
+    clear = page.evaluate_script("window.__actions.filter(action => action.method === 'ui/update-model-context').at(-1)")
+    assert_empty clear.dig("params", "content")
+  end
+
   test "Android sized launch, model context removal and reviewable drafts use the negotiated bridge" do
     boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
     page.execute_script(<<~JS)
@@ -477,20 +864,20 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
   end
 
   private
-    def boot_host_harness(token:, available_display_modes:)
+    def boot_host_harness(token:, available_display_modes:, initial_context: {})
       rails_server = Capybara.current_session.server
       rails_server.boot
-      start_host_server(rails_host: rails_server.host, rails_port: rails_server.port, token: token, available_display_modes: available_display_modes)
+      start_host_server(rails_host: rails_server.host, rails_port: rails_server.port, token: token, available_display_modes: available_display_modes, initial_context: initial_context)
 
       visit "http://#{rails_server.host}:#{@host_port}/host"
       wait_until_host_ready
     end
 
-    def start_host_server(rails_host:, rails_port:, token:, available_display_modes:)
+    def start_host_server(rails_host:, rails_port:, token:, available_display_modes:, initial_context:)
       stop_host_server
       @host_tcp = TCPServer.new(rails_host, 0)
       @host_port = @host_tcp.addr[1]
-      host_html = build_host_html(available_display_modes: available_display_modes)
+      host_html = build_host_html(available_display_modes: available_display_modes, initial_context: initial_context)
 
       @host_thread = Thread.new do
         loop do
@@ -575,7 +962,37 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       client.write bytes
     end
 
-    def build_host_html(available_display_modes:)
+    def model_card_reference(card, account_id: @account_id)
+      {
+        "type" => "text",
+        "text" => "##{card.number} #{card.title} · #{card.status}\nfizzy://accounts/#{account_id}/cards/#{card.id}",
+        "_meta" => { "openai/title" => "##{card.number} #{card.title}", "fizzy/card" => card.id }
+      }
+    end
+
+    def push_card_list_to_host(arguments:)
+      page.execute_script(<<~JS, arguments)
+        const args = arguments[0];
+        window.__callMcp("tools/call", { name: "card_list", arguments: args }).then(rpc => {
+          window.__appFrame.contentWindow.postMessage({
+            jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: args }
+          }, "*");
+          window.__appFrame.contentWindow.postMessage({
+            jsonrpc: "2.0", method: "ui/notifications/tool-result", params: rpc.result
+          }, "*");
+        });
+      JS
+    end
+
+    def advance_host_clock_and_refocus
+      within_frame("mcp-app-frame") { advance_clock }
+    end
+
+    def advance_clock
+      page.execute_script("window.__hostNow = Date.now() + 10_001; Date.now = () => window.__hostNow; window.dispatchEvent(new Event('focus'))")
+    end
+
+    def build_host_html(available_display_modes:, initial_context: {})
       <<~HTML
         <!DOCTYPE html>
         <html lang="en">
@@ -585,10 +1002,26 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
           <script>
             const availableDisplayModes = #{available_display_modes.to_json};
             window.__hostLog = [];
+            window.__initialContext = #{initial_context.to_json};
             window.__actions = [];
+            window.__mcpCalls = [];
+            window.__holdContextUpdates = false;
+            window.__pendingContextUpdates = [];
+            window.__contextHoldWaiters = [];
             window.__hostDisplayMode = "inline";
             const iframe = document.getElementById("mcp-app-frame");
             window.__appFrame = iframe;
+            window.__sendHostContext = context => iframe.contentWindow.postMessage({
+              jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: context
+            }, "*");
+            window.__releaseContextUpdates = () => {
+              for (const message of window.__pendingContextUpdates.splice(0)) {
+                iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: message.id, result: {} }, "*");
+              }
+            };
+            window.__waitForHeldContextUpdate = () => window.__pendingContextUpdates.length
+              ? Promise.resolve()
+              : new Promise(resolve => window.__contextHoldWaiters.push(resolve));
 
             async function callMcp(method, params) {
               const res = await fetch("/host-mcp", {
@@ -620,7 +1053,8 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                     hostContext: {
                       theme: "light",
                       displayMode: window.__hostDisplayMode,
-                      availableDisplayModes
+                      availableDisplayModes,
+                      ...window.__initialContext
                     }
                   }
                 }, "*");
@@ -641,9 +1075,15 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                 }, "*");
               } else if (["ui/message", "ui/update-model-context"].includes(msg.method)) {
                 window.__actions.push(msg);
-                iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, result: {} }, "*");
+                if (msg.method === "ui/update-model-context" && window.__holdContextUpdates) {
+                  window.__pendingContextUpdates.push(msg);
+                  for (const resolve of window.__contextHoldWaiters.splice(0)) resolve();
+                } else {
+                  iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, result: {} }, "*");
+                }
               } else if (msg.method === "tools/call") {
                 window.__hostLog.push("tools/call:" + msg.params.name);
+                if (msg.params.name === "card_list") window.__mcpCalls.push(msg.params);
                 if (window.__failToolName === msg.params.name) {
                   window.__failToolName = null;
                   iframe.contentWindow.postMessage({
@@ -653,7 +1093,14 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                   return;
                 }
                 const rpc = await callMcp("tools/call", msg.params);
-                if (rpc.error) {
+                if (window.__dropChangedRows && msg.params.arguments.known) {
+                  rpc.result.structuredContent.order.push("unknown-card");
+                  window.__dropChangedRows = false;
+                }
+                if (window.__interruptAfter === msg.params.name) {
+                  window.__interruptAfter = null;
+                  iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, error: { message: "Timed out waiting for tools/call" } }, "*");
+                } else if (rpc.error) {
                   iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, error: rpc.error }, "*");
                 } else {
                   iframe.contentWindow.postMessage({ jsonrpc: "2.0", id: msg.id, result: rpc.result }, "*");

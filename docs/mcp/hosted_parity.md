@@ -91,7 +91,7 @@ Use the [local catalog](../api/sections/mcp.md#tools-and-scopes) for argument na
 
 - Use `card_image_assign` after `attachment_create` to set a cover image. Card creation and cover assignment are separate writes. `attachment_list` reports embedded and cover files. Import timestamp overrides on create and update are unavailable.
 - The private board editor requires callers to retain their own membership. Column deletion requires an empty column. Account tag changes require an administrator and deletion is limited to unused tags.
-- The tray returns at most 100 items. Read state applies to existing notifications. Search with a card filter considers at most 200 matching IDs. List ordering can differ from the hosted lanes.
+- The tray returns at most 100 items. Read state applies to existing notifications. Card lists apply board and visibility filters before paginating distinct search matches. List ordering can differ from the hosted lanes.
 
 - Hosted `move_card` changes boards. Use `card_move_to_board` for that action here. Local `move_card` changes a column or system state.
 - Pass a desired state for assignment, watch, pin and gold operations. Omitting `assigned` toggles the current assignment. Repeating a toggle can undo the change.

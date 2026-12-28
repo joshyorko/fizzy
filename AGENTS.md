@@ -87,6 +87,9 @@ Use Chrome MCP tools to interact with the running dev app for UI testing and deb
 ### Fizzy MCP / API
 
 - MCP endpoint: `/mcp`
+- Discover tools and input schemas on the connected grant with `tools/list`. Use `identity_show` and `account_list` to select the account and its membership. Use the membership's `user.id` for self-assignment. Keep filters and follow `next_page` until null.
+- Use `board_show` and `card_list` for the board. Set `assigned` on `card_assign` and `completed` on `step_update` explicitly. Read current state before retrying an interrupted write.
+- For `input_required`, present the returned form. Only continue with the person's answer, the same arguments and credentials, and the returned `requestState`. Never log confirmation state or invent approval.
 - Read tools use `read`; mutating tools require `read write` or a Read + Write personal access token.
 - See the [MCP catalog](docs/api/sections/mcp.md#tools-and-scopes) for scopes and confirmation requirements. Use `move_card` for columns and `card_move_to_board` for a board change. Check destination visibility and assignees first.
 - Use `attachment_create` with the destination board and one of `content_base64` or a ChatGPT `file`. Insert its returned `embed` in the card description or comment body. Keep signed URLs and payloads out of logs.
