@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 64">
+  <defs>
+    <linearGradient id="glaze" x2=".25" y2="1">
+      <stop stop-color="#c2744a"/><stop offset=".08" stop-color="#884027"/>
+      <stop offset=".41" stop-color="#662812"/><stop offset=".96" stop-color="#53200f"/>
+      <stop offset="1" stop-color="#713219"/>
+    </linearGradient>
+  </defs>
+  <rect width="72" height="64" fill="#2d0e08"/>
+  <rect x="1.4" y="1.4" width="69.2" height="61.2" rx="6" fill="#4d1708"/>
+  <path fill="#9f4d2d" d="M3 4q1-2 5-2h56q4 0 5 2l-8 8H11Z"/>
+  <path fill="#763118" d="M3 4l9 8v40l-9 8Q1 59 1 55V9q0-3 2-5Z"/>
+  <path fill="#351109" d="M69 4l-9 8v40l9 8q2-1 2-5V9q0-3-2-5Z"/>
+  <path fill="#280b07" d="M3 60l9-9h48l9 9q-1 2-5 2H8q-4 0-5-2Z"/>
+  <rect x="9" y="9" width="54" height="46" rx="5" fill="url(#glaze)"/>
+  <path fill="none" d="M4 19V8q0-4 5-4h27M11 26V15q0-4 4-4h43" stroke="#f6b187" opacity=".46" stroke-linecap="round"/>
+  <path fill="none" d="M12 48V16q0-4 5-4h39" stroke="#482112" stroke-width="2" opacity=".6"/>
+</svg>

@@ -52,7 +52,25 @@ body { min-block-size: 0; }
 /* Header */
 .fz-header { align-items: center; display: flex; gap: 8px; justify-content: space-between; min-block-size: 32px; }
 .fz-title { align-items: baseline; display: flex; font-size: 19px; font-weight: 900; gap: 8px; letter-spacing: -.01em; line-height: 1.2; min-inline-size: 0; }
-.fz-title small { color: var(--color-ink-dark); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.fz-title small, .fz-title fizzy-factory:not([active]) button { color: var(--color-ink-dark); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.fz-title fizzy-factory[data-count]:not([active]) { display: inline-flex; flex: none; }
+.fz-title fizzy-factory:not([active]) button {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border: 0;
+  border-radius: 99px;
+  cursor: pointer;
+  min-block-size: 32px;
+  min-inline-size: 32px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+.fz-title fizzy-factory:not([active]) button:is(:hover, :focus-visible) { background: #ffe094; color: #612150; }
+@media (max-width: 520px) {
+  .fz-header:has(fizzy-factory[data-count]) { flex-wrap: wrap; }
+  .fz-title:has(fizzy-factory[data-count]) { flex: 1 1 150px; }
+  .fz-header:has(fizzy-factory[data-count]) .fz-tools { margin-inline-start: auto; }
+  .fz-title fizzy-factory:not([active]) button { min-block-size: 38px; min-inline-size: 38px; }
+}
 .fz-switcher.btn { --btn-background: transparent; --btn-border-size: 0; --icon-size: .6em; font: inherit; max-inline-size: 100%; min-inline-size: 0; padding: 0 .3em; }
 .fz-switcher > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 .fz-tools { align-items: center; display: flex; flex: none; gap: 4px; }

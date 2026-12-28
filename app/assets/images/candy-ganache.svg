@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 496 40" fill="none">
+  <defs>
+    <linearGradient id="fudge" x2="0" y2="1">
+      <stop stop-color="#441805"/><stop offset=".12" stop-color="#a14c25"/><stop offset=".29" stop-color="#702f16"/>
+      <stop offset=".57" stop-color="#52210c"/><stop offset=".85" stop-color="#461507"/><stop offset="1" stop-color="#9d4423"/>
+    </linearGradient>
+    <path id="drip" d="M-1 0v17c10 0 13-7 24-7s13 4 13 9c0 13 16 14 16 0 0-10 17-5 25-5 15 0 20-6 33-3 9 2 1 26 14 26s4-20 13-24c13-6 20 4 29 4 19 0 20-9 33-6 10 2 3 12 12 12s5-13 17-13c15 0 9 11 23 11 12 0 13-9 26-9 20 0 20 16 32 16 17 0 6-18 22-18 18 0 13 6 27 6 15 0 12-7 28-5 8 1 0 21 12 21s3-21 16-21c17 0 17 11 29 11 13 0 9-12 23-12s17 7 31 7V0Z"/>
+  </defs>
+  <use href="#drip" fill="#2d0f06" stroke="#340e04" stroke-width="2" transform="translate(0 1)"/>
+  <use href="#drip" fill="url(#fudge)"/>
+  <g stroke-linecap="round">
+    <path d="M0 14q8 0 12-3M31 9c12 0 5 13 12 15M56 9q12 5 27 2M108 8c13 0 7 17 13 23M145 9c6 0 13 6 23 5M203 9q3 2 5 8M236 9q6 9 14 9M288 11c10 2 10 13 19 13M341 9q7 5 15 4M385 8c10 0 4 17 11 19M420 10q9 2 17 8M474 9q12 5 22 5" stroke="#f49e64" stroke-width="2" opacity=".65"/>
+    <path d="M41 15l1 4M122 18v6M305 21l3 1M395 16v4M440 19h4" stroke="#ffdb9a" stroke-width="2"/>
+    <path d="M18 4l5 3M168 8l3-4M280 6l6-2M481 4l-5 2" stroke="#ff8281" stroke-width="3"/>
+    <path d="M66 6l5 2M150 3l5 2M248 10l3-4M368 4l3 3" stroke="#73dabe" stroke-width="3"/>
+    <path d="M89 5l2-2M213 4h4M315 6l4-2M434 5l4 3" stroke="#ffd463" stroke-width="3"/>
+  </g>
+</svg>
