@@ -20,7 +20,7 @@ class Mcp::Apps
 
   # Not under app/assets, where the layout's stylesheet_link_tag :app would load the widget's CSS into Fizzy itself.
   ASSETS_DIR = Rails.root.join("lib/mcp_apps")
-  SCRIPTS = %w[ dom.js rich_text.js integration.js card_pages.js views.js board_app.js ].freeze
+  SCRIPTS = %w[ dom.js rich_text.js integration.js card_pages.js webmcp.js card_controls.js views.js board_app.js ].freeze
 
   # The sandbox can't load anything, so the widget carries the parts of Fizzy it draws with. They stay in the
   # order the app links them, because its own rules rely on that.
