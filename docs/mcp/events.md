@@ -10,6 +10,8 @@ Callback URLs and signing-key material are encrypted with purpose-bound Rails ke
 
 Refresh sends the same deterministic subscription ID and replaces the current signing secret. During the next 15 minutes, deliveries include both old and new Standard Webhooks signatures. An omitted or null `ttlMs` grants 30 days. Finite lifetimes are clamped to one hour through 90 days. Successful challenges are cached for up to five minutes per grant, account, callback and key. Callbacks require HTTPS on port 443.
 
+The [local review queue](review.md) consumes committed activity under its own flag. It verifies the authorized card's current lane before acting. A move webhook carries no authoritative destination. For external consumers, read the card again with the original grant.
+
 ## Rollback
 
 Disable events with `FIZZY_MCP_EVENTS=false` (or unset it) and drain the webhooks queue before rolling back the migration. In the target Rails environment, run `bin/rails db:migrate:down VERSION=20261227140000`. This drops `mcp_event_subscriptions` and permanently removes subscription state and encrypted callback credentials. Existing MCP tools remain available.
