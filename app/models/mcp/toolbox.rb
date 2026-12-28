@@ -27,6 +27,7 @@ class Mcp::Toolbox
   include AppTools
   include CardDetails
   include Workflows
+  include Reviews
   include Parity
   include CardProjection
   extend WorkflowCatalog
@@ -39,6 +40,7 @@ class Mcp::Toolbox
     user_preferences_update step_delete comment_delete column_delete card_delete
     board_delete column_reorder card_publish card_reopen card_read_state card_tag_remove card_image_assign card_image_remove
     board_involvement user_profile_update user_avatar_remove
+    review_configure review_reconcile review_record
     fizzy_preferences_update
   ].freeze
   COLUMN_COLOR_OPTIONS = Color::COLORS.map { |color| "#{color.name} (#{color.value})" }.join(", ")
@@ -246,7 +248,33 @@ class Mcp::Toolbox
             body: rich_text_schema("Comment body"),
             idempotency_key: string_schema("Optional key for safely retrying this comment request")
           }, required: [ "card_id", "body" ], include_ui: include_ui)
-        ] + workflow_definitions + (include_ui ? app_tool_definitions : [])
+        ] + review_tool_definitions + workflow_definitions + (include_ui ? app_tool_definitions : [])
+      end
+
+      def review_tool_definitions
+        return [] unless Mcp::ReviewSubscription.enabled?
+
+        columns = review_columns_schema
+        [
+          read_tool("review_queue", "Review queue", "List review items for a board.", {
+            account_id: string_schema("Account id or account slug"), board_id: string_schema("Board id"),
+            page: page_schema, limit: integer_schema("Maximum results"), reviewed: boolean_schema("Include reviewed history")
+          }, required: [ "account_id", "board_id" ]),
+          write_tool("review_configure", "Configure review queue", "Set the four review columns for a board or disable its review queue.", {
+            account_id: string_schema("Account id or account slug"), board_id: string_schema("Board id"),
+            enabled: boolean_schema("Set false to disable review"), columns:
+          }, required: [ "account_id", "board_id" ], destructive: true),
+          write_tool("review_reconcile", "Reconcile review queue", "Recover review activity after a missed event delivery.", {
+            account_id: string_schema("Account id or account slug"), board_id: string_schema("Board id"),
+            after: string_schema("Optional authorized event id")
+          }, required: [ "account_id", "board_id" ]),
+          write_tool("review_record", "Record review", "Record an explicit review receipt for an item.", {
+            account_id: string_schema("Account id or account slug"), board_id: string_schema("Board id"),
+            item_id: string_schema("Review item id"), expected_revision: string_schema("Revision from the queue item"),
+            action: string_schema("review, hand_back, or complete"), outcome: string_schema("Short plain-text outcome"),
+            blocker: string_schema("Optional plain-text remaining blocker")
+          }, required: %w[ account_id board_id item_id expected_revision action outcome ], destructive: true, idempotent: true)
+        ]
       end
 
       def app_tool_definitions
@@ -537,6 +565,15 @@ class Mcp::Toolbox
           object_schema(schema: { type: "object" }, values: object_schema(preference_fields), layout: array_of_schema({ type: "object" }))
         when "fizzy_preferences_update"
           object_schema(values: object_schema(preference_fields))
+        when "review_configure"
+          object_schema(enabled: boolean_schema("Review is enabled"), columns: nullable_schema(review_columns_schema))
+        when "review_queue"
+          object_schema(enabled: boolean_schema("Review is enabled"), columns: nullable_schema(review_columns_schema),
+            items: array_of_schema(review_item_schema), page: page_schema, next_page: nullable_schema(page_schema))
+        when "review_reconcile"
+          object_schema(next_event_id: nullable_schema(string_schema("Cursor for the next page of activity")))
+        when "review_record"
+          object_schema(receipt: review_receipt_schema)
         else
           raise ArgumentError, "Missing output schema for #{name}"
         end
@@ -550,6 +587,27 @@ class Mcp::Toolbox
           properties: properties,
           required: required || properties.keys.map(&:to_s)
         }
+      end
+
+      def review_columns_schema
+        object_schema(Mcp::ReviewSubscription::COLUMNS.to_h { |key| [ key.to_sym, string_schema("#{key} column id") ] })
+      end
+
+      def review_item_schema
+        object_schema(
+          id: string_schema("Item id"), event_id: string_schema("Event id"), card_id: string_schema("Card id"),
+          number: { type: "integer" }, title: string_schema("Card title"), column_id: nullable_schema(string_schema("Column at delivery")),
+          revision: string_schema("Current card revision"), owners: array_of_schema(user_summary_schema),
+          requested_decision: string_schema("Card summary"), evidence_url: string_schema("Canonical card URL"),
+          updated_at: timestamp_schema("Activity timestamp"), activity: string_schema("Activity"), creator: user_summary_schema,
+          receipt: nullable_schema(review_receipt_schema)
+        )
+      end
+
+      def review_receipt_schema
+        object_schema(actor: user_summary_schema, action: string_schema("Action"), outcome: string_schema("Outcome"),
+          evidence_url: string_schema("Canonical card URL"), blocker: string_schema("Remaining blocker"),
+          recorded_at: timestamp_schema("Receipt timestamp"))
       end
 
       def compact_card_list_schema(full)
@@ -1067,6 +1125,9 @@ class Mcp::Toolbox
       meta = {
         "fizzy/capabilities" => { write: @access_token.write? && !self.class.read_only_mode? }
       }
+      if @include_ui && Mcp::ReviewSubscription.enabled? && self.class.tool_definition("review_queue", include_ui: true)
+        meta["fizzy/capabilities"][:review] = true
+      end
       meta["fizzy/previews"] = @card_previews if @card_previews.present?
       meta["fizzy/cover"] = @card_cover if @card_cover.present?
       meta["fizzy/cards"] = card_details(@shown_cards) if @include_ui && @shown_cards.any? && (payload.key?(:card) || payload.key?(:cards))

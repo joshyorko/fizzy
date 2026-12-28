@@ -64,5 +64,6 @@ class Event < ApplicationRecord
 
     def dispatch_mcp_events
       Mcp::EventDeliveryJob.perform_later(self) if Mcp::Events.enabled?
+      Mcp::ReviewDeliveryJob.perform_later(self) if Mcp::ReviewSubscription.enabled? && Mcp::Events::EVENT_NAMES.key?(action.to_s)
     end
 end
