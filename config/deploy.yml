@@ -85,6 +85,7 @@ env:
     WEB_CONCURRENCY: 2
     JOB_CONCURRENCY: 2
     SOLID_QUEUE_IN_PUMA: true # Run background jobs in the app container
+    FIZZY_MCP_REVIEW: true
     OAUTH_ACCEPTANCE_ENABLED: true
     OAUTH_CIMD_ENABLED: true
     OAUTH_CIMD_OPEN_REGISTRATION: true
