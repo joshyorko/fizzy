@@ -1,6 +1,9 @@
 require "test_helper"
+require_relative "../test_helpers/mcp_review_test_helper"
 
 class McpAppsControllerTest < ActionDispatch::IntegrationTest
+  include McpReviewTestHelper
+
   setup do
     @write_token = fixture_access_token(:davids_api_token)
     @read_token = fixture_access_token(:jasons_api_token)
@@ -109,6 +112,69 @@ class McpAppsControllerTest < ActionDispatch::IntegrationTest
     assert_equal true, response.parsed_body.dig("result", "_meta", "fizzy/capabilities", "write")
   end
 
+  test "card show finds the grant's exact pending item beyond the first queue page" do
+    with_pending_review do |subscription|
+      card = cards(:logo)
+      item = subscription.items.pending.sole
+      Current.with(user: users(:kevin)) do
+        25.times do |index|
+          other = card.board.cards.create!(title: "Newer request #{index}", creator: Current.user, status: "published")
+          other.triage_into(columns(:writebook_review))
+          subscription.receive(other.events.reverse_chronologically.first)
+        end
+      end
+      post_modern "tools/call", params: { name: "review_queue", arguments: { account_id: @account_id, board_id: card.board_id } },
+        token: @write_token, ui: true
+      queue = response.parsed_body.dig("result", "structuredContent")
+      assert_equal 2, queue.fetch("next_page")
+      assert_not_includes queue.fetch("items").pluck("id"), item.id
+
+      assert_equal({ "id" => item.id, "card_id" => card.id, "revision" => card.reload.updated_at.utc.iso8601(6),
+        "handoff" => columns(:writebook_in_progress).name }, pending_review(card))
+      assert_not_includes response.parsed_body.fetch("result").except("_meta").to_json, item.id
+      assert_nil pending_review(cards(:layout))
+      assert_nil pending_review(card, ui: false)
+      other_grant = identities(:david).access_tokens.create!(description: "Other grant", permission: "write")
+      assert_nil pending_review(card, token: other_grant.raw_token)
+      Current.with(user: users(:kevin)) { card.update!(title: "New evidence") }
+      assert_nil pending_review(card), "Undelivered newer activity invalidates the previous item"
+      subscription.receive(subscription.latest_activity(card))
+      replacement = pending_review(card)
+      assert_not_equal item.id, replacement.fetch("id")
+      post_modern "tools/call", token: @write_token, ui: true, params: { name: "review_record", arguments: {
+        account_id: @account_id, board_id: card.board_id, item_id: item.id, expected_revision: replacement.fetch("revision"),
+        action: "complete", outcome: "Stale approval"
+      } }
+      assert_equal(-32009, response.parsed_body.dig("error", "code"))
+      assert_equal replacement, pending_review(card)
+      assert card.reload.open?
+    end
+  end
+
+  test "card show omits review controls when disabled, read only, reviewed or closed" do
+    prior = ENV["FIZZY_MCP_READ_ONLY"]
+    with_pending_review do |subscription|
+      card = cards(:logo)
+      ENV["FIZZY_MCP_REVIEW"] = nil
+      assert_nil pending_review(card)
+      ENV["FIZZY_MCP_REVIEW"] = "true"
+      ENV["FIZZY_MCP_READ_ONLY"] = "true"
+      assert_nil pending_review(card)
+      ENV["FIZZY_MCP_READ_ONLY"] = prior
+      item = subscription.items.pending.sole
+      subscription.record(item_id: item.id, actor: users(:david), expected_revision: card.reload.updated_at.utc.iso8601(6),
+        action: "review", outcome: "Checked", blocker: "")
+      assert_nil pending_review(card)
+      Current.with(user: users(:kevin)) { card.triage_into(columns(:writebook_on_hold)) }
+      subscription.reconcile!
+      assert pending_review(card)
+      Current.with(user: users(:kevin)) { card.close }
+      assert_nil pending_review(card)
+    end
+  ensure
+    ENV["FIZZY_MCP_READ_ONLY"] = prior
+  end
+
   test "canonical edit data is private to writable UI calls and follows server read-only mode" do
     card = cards(:logo)
     card.update!(description: "<p>Keep <strong>formatting</strong></p>")
@@ -191,6 +257,11 @@ class McpAppsControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
+    def pending_review(card, token: @write_token, ui: true)
+      post_modern("tools/call", params: { name: "card_show", arguments: { account_id: @account_id, card_id: card.id } }, token:, ui:)
+      response.parsed_body.fetch("result").fetch("_meta")["fizzy/pendingReview"]
+    end
+
     def post_modern(method, params: {}, token:, ui: false)
       capabilities = ui ? { "extensions" => { Mcp::Apps::EXTENSION_ID => { "mimeTypes" => [ Mcp::Apps::MIME_TYPE ] } } } : {}
       body = {

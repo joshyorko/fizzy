@@ -1,8 +1,11 @@
 require "application_system_test_case"
 require "net/http"
 require "socket"
+require_relative "../test_helpers/mcp_review_test_helper"
 
 class McpAppsHostHarnessTest < ApplicationSystemTestCase
+  include McpReviewTestHelper
+
   setup do
     @write_token = fixture_access_token(:davids_api_token)
     @read_token = identities(:david).access_tokens.create!(description: "David read-only", permission: "read").raw_token
@@ -811,6 +814,159 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
     assert_equal "web", page.evaluate_script("window.__mcpCalls.at(-1).arguments.tag")
   end
 
+  test "a direct pending card offers all three review actions without visiting the queue" do
+    with_pending_review do
+      boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ],
+        initial_context: { platform: "mobile", "openai/occludingRects" => [ { x: 8, y: 510, width: 340, height: 120 } ] })
+      page.execute_script("window.__appFrame.style.width = '360px'")
+      push_card_show_to_host(card_id: @card.id)
+      within_frame("mcp-app-frame") do
+        assert_card_review_actions
+        click_button "Reply"
+        find("[aria-label='Reply to ##{@card.number}']").send_keys("Unsent reply")
+        click_button "Fullscreen"
+        assert_selector ".fz-overlay"
+        assert_card_review_actions
+        within(".fz-card-review") { click_button "Review", exact: true }
+        assert_selector "textarea[aria-label='Outcome']:focus"
+        assert_text "Private receipt"
+        click_button "Record review and leave open"
+        assert_text "Enter the outcome"
+        find("[aria-label='Outcome']").set("Checked the proof")
+        find("[aria-label='Remaining blocker']").set("Waiting on approval")
+        click_button "Record review and leave open"
+        assert_selector ".fz-receipt", text: "Checked the proof"
+        assert_text "Waiting on approval"
+        assert_no_selector ".fz-card-review button"
+        assert_selector ".fz-controls .fizzy-editor", text: "Unsent reply"
+      end
+      assert_not_includes page.evaluate_script("window.__hostLog"), "tools/call:review_queue"
+      assert_empty page.evaluate_script("window.__actions")
+      assert @card.reload.open?
+      assert_equal columns(:writebook_review), @card.column
+    end
+  end
+
+  test "hand back from a wide board card updates the board and records one receipt after a lost response" do
+    with_pending_review do |subscription|
+      boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+      page.execute_script("window.__appFrame.style.width = '1120px'; window.__interruptAfter = 'review_record'")
+      push_board_show_to_host(board_id: @board.id)
+      within_frame("mcp-app-frame") do
+        find(".fizzy-card-item[data-card-id='#{@card.id}'] .fz-opener").click
+        assert_card_review_actions
+        click_button "Fullscreen"
+        assert_selector ".fz-overlay"
+        assert_card_review_actions
+        click_button "Hand back"
+        find("[aria-label='Outcome']").set("Please revise")
+        click_button "Move to In progress"
+        assert_text "Timed out"
+        click_button "Move to In progress"
+        assert_selector ".fz-receipt", text: "Please revise"
+        assert_selector ".fz-overlay .card__column-name--current", text: /in progress/i
+        find(".fz-overlay .btn--back").click
+        click_button "Review queue"
+        assert_text "No pending reviews."
+        click_button "Receipts"
+        assert_selector ".fz-receipt", count: 1, text: "Please revise"
+      end
+      assert_equal "hand_back", subscription.items.reviewed.sole.action
+      assert_equal columns(:writebook_in_progress), @card.reload.column
+    end
+  end
+
+  test "complete from queue evidence closes the card and Back returns to the refreshed queue" do
+    with_pending_review do |subscription|
+      boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+      push_board_show_to_host(board_id: @board.id)
+      within_frame("mcp-app-frame") do
+        click_button "Review queue"
+        click_button "Open evidence"
+        assert_card_review_actions
+        click_button "Complete", exact: true
+        find("[aria-label='Outcome']").set("Approved")
+        click_button "Complete this card"
+        assert_selector ".fz-receipt", text: "Approved"
+        assert_no_selector ".fz-card-review"
+        assert_text "Completed by"
+        find(".btn--back").click
+        assert_text "No pending reviews."
+        click_button "Back to board"
+        assert_button "Review queue"
+      end
+      assert_equal "complete", subscription.items.reviewed.sole.action
+      assert @card.reload.closed?
+    end
+  end
+
+  test "new activity cannot inherit a stale completion or its outcome" do
+    with_pending_review do |subscription|
+      boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+      push_card_show_to_host(card_id: @card.id)
+      within_frame("mcp-app-frame") do
+        click_button "Complete", exact: true
+        find("[aria-label='Outcome']").set("Old decision")
+        Current.with(user: users(:kevin)) { @card.triage_into(columns(:writebook_on_hold)) }
+        subscription.reconcile!
+        click_button "Complete this card"
+        assert_text "Check the latest activity"
+        assert_selector ".card__column-name--current", text: /on hold/i
+        assert_no_selector "[aria-label='Outcome']"
+        click_button "Complete", exact: true
+        assert_equal "", find("[aria-label='Outcome']").value
+        click_button "Cancel"
+        assert_selector ".fz-card-review button:focus", text: "Complete"
+      end
+      assert @card.reload.open?
+      assert_empty subscription.items.reviewed
+      assert_equal @card.column_id, subscription.items.pending.sole.column_id
+    end
+  end
+
+  test "a delayed receipt stays off the next card" do
+    with_pending_review do |subscription|
+      boot_host_harness(token: @write_token, available_display_modes: %w[ inline fullscreen ])
+      page.execute_script("window.__holdReview = true")
+      push_card_show_to_host(card_id: @card.id)
+      within_frame("mcp-app-frame") do
+        within(".fz-card-review") { click_button "Review", exact: true }
+        find("[aria-label='Outcome']").set("Private decision for the first card")
+        click_button "Record review and leave open"
+      end
+      assert_selector "iframe[data-review-held]"
+      push_card_show_to_host(card_id: cards(:layout).id)
+      within_frame("mcp-app-frame") { assert_text cards(:layout).title }
+      page.execute_script("window.__releaseReview()")
+      within_frame("mcp-app-frame") do
+        assert_button "Reply", disabled: false
+        assert_text cards(:layout).title
+        assert_no_selector ".fz-card-review, .fz-receipt"
+        assert_no_text "Private decision for the first card"
+      end
+      assert_equal @card.id, subscription.items.reviewed.sole.card_id
+    end
+  end
+
+  test "a pending card hides review actions from read only grants and after access is lost" do
+    with_pending_review do
+      boot_host_harness(token: @read_token, available_display_modes: %w[ inline ])
+      push_card_show_to_host(card_id: @card.id)
+      within_frame("mcp-app-frame") do
+        assert_text "Read-only"
+        assert_no_selector ".fz-card-review"
+      end
+      boot_host_harness(token: @write_token, available_display_modes: %w[ inline ])
+      push_card_show_to_host(card_id: @card.id)
+      within_frame("mcp-app-frame") do
+        assert_card_review_actions
+        accesses(:writebook_david).destroy!
+        click_button "Refresh"
+        assert_no_selector ".fz-card-review, .fizzy-detail"
+      end
+    end
+  end
+
   test "an opt-in queue recovers a missed event and records one review without closing the card" do
     prior = ENV["FIZZY_MCP_REVIEW"]
     ENV["FIZZY_MCP_REVIEW"] = "true"
@@ -962,7 +1118,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       find("button[aria-label='Fullscreen']").click
       assert_selector ".fz-overlay .fz-controls", text: "Unsent on mobile"
       assert_equal "dark", page.evaluate_script("getComputedStyle(document.documentElement).colorScheme")
-      assert_operator find(".fz-overlay").evaluate_script("this.getBoundingClientRect().bottom"), :<=, 510
+      assert_operator page.evaluate_script("document.querySelector('.fz-overlay').getBoundingClientRect().bottom"), :<=, 510
       assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
       click_button "Assign"
       click_button "Assign #{users(:david).name}"
@@ -1106,6 +1262,27 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
   end
 
   private
+    def assert_card_review_actions
+      assert_selector ".fz-controls .fz-card-review"
+      assert_button "Close without review"
+      within(".fz-card-review") do
+        [ "Review", "Hand back", "Complete" ].each { |label| assert_button label, exact: true }
+      end
+      assert page.evaluate_script(<<~JS)
+        (() => {
+          document.querySelector(".fz-card-review").scrollIntoView({block: "center"});
+          return [...document.querySelectorAll(".fz-card-review button")].every(button => {
+            const rect = button.getBoundingClientRect();
+            const bottom = document.querySelector(".fz-overlay")?.getBoundingClientRect().bottom || innerHeight;
+            return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= bottom &&
+              (innerWidth > 360 || rect.height >= 44);
+          });
+        })()
+      JS
+      [ "Reply", "Assign", "Add step" ].each { |label| assert_button label }
+      assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
+    end
+
     def remount_with_selection
       page.execute_script(<<~JS)
         window.__initialContext = { "openai/modelContext": { updateId: "remount", content: window.__actions.at(-1).params.content } };
@@ -1352,6 +1529,10 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
                   return;
                 }
                 const rpc = await callMcp("tools/call", msg.params);
+                if (window.__holdReview && msg.params.name === "review_record") {
+                  iframe.dataset.reviewHeld = "true";
+                  await new Promise(resolve => { window.__releaseReview = resolve; });
+                }
                 if (window.__dropChangedRows && msg.params.arguments.known) {
                   rpc.result.structuredContent.order.push("unknown-card");
                   window.__dropChangedRows = false;

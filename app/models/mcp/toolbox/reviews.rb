@@ -53,6 +53,20 @@ module Mcp::Toolbox::Reviews
   end
 
   private
+    def pending_review_for(card, user)
+      return unless Mcp::ReviewSubscription.enabled? && card.active_workflow_column
+      return unless self.class.tool_definition("review_record") && self.class.tool_definition("move_card")
+
+      subscription = Mcp::ReviewSubscription.for_grant(@access_token, card.board)
+      if subscription && subscription.user_id == user.id
+        item = subscription.items.pending.find_by(card: card, column_id: card.column_id)
+        if item && subscription.latest_activity(card)&.id == item.event_id
+          destination = card.board.columns.find_by(id: subscription.columns.fetch("in_progress"))
+          { id: item.id, card_id: card.id, revision: card_revision(card), handoff: destination.name } if destination
+        end
+      end
+    end
+
     def with_review_board(arguments, allowed)
       if (arguments.keys - %w[ account_id board_id ] - allowed).any?
         raise Mcp::Toolbox::Error.new("Unexpected review argument", code: -32602)

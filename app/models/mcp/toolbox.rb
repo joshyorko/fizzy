@@ -811,6 +811,7 @@ class Mcp::Toolbox
     @last_account_id = @access_token.account_bound? ? @access_token.account_id : nil
     @last_user = nil
     @include_ui = include_ui
+    @pending_review = nil
     @edit_html = nil
     @card_previews = nil
     @card_cover = nil
@@ -938,10 +939,13 @@ class Mcp::Toolbox
   end
 
   def card_show(arguments)
-    with_found_card(arguments) do |account, _user, card|
+    with_found_card(arguments) do |account, user, card|
       @card_previews = card_previews(card) if @include_ui
       @card_cover = card_cover(card) if @include_ui
-      @edit_html = card.description.body&.to_html.to_s if @include_ui && @access_token.write? && !self.class.read_only_mode?
+      if @include_ui && @access_token.write? && !self.class.read_only_mode?
+        @edit_html = card.description.body&.to_html.to_s
+        @pending_review = pending_review_for(card, user)
+      end
       {
         card: card_hash(account, card),
         text: card.description.to_plain_text,
@@ -1127,6 +1131,7 @@ class Mcp::Toolbox
       }
       if @include_ui && Mcp::ReviewSubscription.enabled? && self.class.tool_definition("review_queue", include_ui: true)
         meta["fizzy/capabilities"][:review] = true
+        meta["fizzy/pendingReview"] = @pending_review if @pending_review
       end
       meta["fizzy/previews"] = @card_previews if @card_previews.present?
       meta["fizzy/cover"] = @card_cover if @card_cover.present?

@@ -259,6 +259,7 @@ body { min-block-size: 0; }
 .fz-card-view .fz-draft { order: 3; }
 .fz-card-view .comments { order: 4; }
 .fz-controls { display: grid; gap: 10px; inline-size: min(100%, 720px); justify-self: center; min-inline-size: 0; order: 2; }
+.fz-controls:has(.fz-card-review, .fz-receipt) { order: 1; }
 .fz-controls > .fz-row { justify-content: center; }
 .fz-controls__target { color: var(--color-ink-dark); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
 .fz-controls .fz-btn { max-inline-size: 100%; overflow-wrap: anywhere; white-space: normal; }
@@ -370,10 +371,19 @@ html:not([data-display-mode="fullscreen"]) .fizzy-detail .card__title { font-siz
 .fz-queue__card, .fz-receipt, .fz-queue__form { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); margin-block: 12px; }
 .fz-queue__card { border-block-start: 1px solid var(--color-ink-light); padding-block-start: 16px; }
 .fz-queue .fz-muted { font-size: 13px; }
-.fz-queue label { display: grid; font-weight: 600; gap: 6px; }
+.fz-card-review { background: color-mix(in srgb, var(--color-link) 6%, var(--color-canvas)); border-radius: 12px; padding: 8px; }
+.fz-card-review .fz-row { justify-content: center; }
+.fz-card-review .fz-row strong { font-size: 14px; }
+.fz-card-review .fz-btn--quiet { background: var(--color-canvas); color: var(--color-link); font-weight: 600; }
+.fz-queue__form label { display: grid; font-weight: 600; gap: 6px; }
 .fz-queue .fz-select { inline-size: 100%; }
-.fz-queue textarea { border: 1px solid var(--color-ink-light); border-radius: 8px; padding: 8px; }
-.fz-queue textarea:focus-visible { border-color: var(--color-link); box-shadow: 0 0 0 1px var(--color-link); }
+.fz-queue__form textarea { border: 1px solid var(--color-ink-light); border-radius: 8px; padding: 8px; }
+.fz-queue__form textarea:focus-visible { border-color: var(--color-link); box-shadow: 0 0 0 1px var(--color-link); }
+@media (max-width: 640px) {
+  .fz-card-review .fz-row strong { flex-basis: 100%; text-align: center; }
+  .fz-card-review .fz-btn { --btn-padding: .4em .75em; min-block-size: 44px; }
+  .fz-card-review textarea { font-size: 16px; }
+}
 .fz-queue .fz-btn { max-inline-size: 100%; white-space: normal; }
 .fz-receipt { background: color-mix(in srgb, var(--color-link) 6%, var(--color-canvas)); border-radius: 10px; padding: 14px; }
 .fz-receipt a { color: var(--color-link); text-decoration: underline; }
