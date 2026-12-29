@@ -962,7 +962,7 @@ class McpAppsHostHarnessTest < ApplicationSystemTestCase
       find("button[aria-label='Fullscreen']").click
       assert_selector ".fz-overlay .fz-controls", text: "Unsent on mobile"
       assert_equal "dark", page.evaluate_script("getComputedStyle(document.documentElement).colorScheme")
-      assert_operator find(".fz-overlay").evaluate_script("this.getBoundingClientRect().bottom"), :<=, 510
+      assert_operator page.evaluate_script("document.querySelector('.fz-overlay').getBoundingClientRect().bottom"), :<=, 510
       assert page.evaluate_script("document.documentElement.scrollWidth <= window.innerWidth")
       click_button "Assign"
       click_button "Assign #{users(:david).name}"
