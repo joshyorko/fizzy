@@ -141,7 +141,7 @@ class Mcp::Toolbox
             board_ids: array_schema("Board IDs"),
             card_ids: array_schema("Card UUIDs"),
             column_ids: array_schema("Workflow column IDs"),
-            tag_ids: array_schema("Tag IDs"),
+            tag_ids: array_schema("Match every listed tag ID. An empty array matches no cards."),
             assignee_ids: array_schema("Assignee IDs"),
             creator_ids: array_schema("Creator IDs"),
             closer_ids: array_schema("Closer IDs"),

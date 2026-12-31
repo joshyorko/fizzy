@@ -392,6 +392,18 @@ class McpWorkflowsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "card list requires every requested tag" do
+    both = call_tool("card_create", board_id: @board.id, title: "Both", tag_titles: %w[ red blue ]).fetch("card")
+    %w[ red blue ].each do |tag|
+      call_tool("card_create", board_id: @board.id, title: tag, tag_titles: [ tag ])
+    end
+
+    tags = @board.cards.find(both["id"]).tag_ids
+    assert_equal 2, tags.size
+    assert_equal [ both["id"] ], call_tool("card_list", board_ids: [ @board.id ], tag_ids: tags).fetch("cards").pluck("id")
+    assert_empty call_tool("card_list", board_ids: [ @board.id ], tag_ids: []).fetch("cards")
+  end
+
   test "combined card and activity filters stay inside board access" do
     card = call_tool("card_create", board_id: @board.id, title: "Matching synthetic card", tag_titles: [ "filters" ]).fetch("card")
     tags = @board.cards.find(card["id"]).tag_ids
