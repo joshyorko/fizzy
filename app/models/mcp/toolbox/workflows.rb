@@ -125,7 +125,10 @@ module Mcp::Toolbox::Workflows
       end
       cards = cards.assigned_to(filter_values(arguments, "assignee_ids")) if arguments.key?("assignee_ids")
       cards = cards.closed_by(filter_values(arguments, "closer_ids")) if arguments.key?("closer_ids")
-      cards = cards.tagged_with(filter_values(arguments, "tag_ids")).distinct if arguments.key?("tag_ids")
+      if arguments.key?("tag_ids")
+        tag_ids = filter_values(arguments, "tag_ids")
+        cards = tag_ids.empty? ? cards.none : tag_ids.reduce(cards) { |result, tag_id| result.tagged_with(tag_id) }
+      end
       if arguments.key?("assignment_status")
         unless required_string_argument(arguments, "assignment_status") == "unassigned"
           raise Mcp::Toolbox::Error.new("assignment_status must be unassigned", code: -32602)
